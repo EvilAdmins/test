@@ -59,6 +59,23 @@ td:last-child{text-align:right}
  </div>
  <p id="status"></p><p id="alarm"></p>
 </div>
+<div class="panel"><h2>Отбор</h2>
+ <div class="row" style="margin-bottom:8px">
+  <button id="bHeads">Головы — узел №1</button>
+  <button id="bBody">Тело — узел №2</button>
+  <button id="bSelStop">Стоп отбора</button>
+  <button id="bVolReset">Сброс объёмов</button>
+ </div>
+ <table><tr><td>Клапан узла №1 (ц. пастеризации)</td><td id="sVH">—</td></tr>
+ <tr><td>Клапан узла №2 (над основной царгой)</td><td id="sVB">—</td></tr>
+ <tr><td>Отобрано голов, мл</td><td id="sVolH">—</td></tr>
+ <tr><td>Отобрано тела, мл</td><td id="sVolB">—</td></tr></table>
+ <div class="row" style="margin-top:8px">
+  <label>Головы, мл/ч <input id="iHeads" type="number" min="0" max="6000" style="width:90px"></label>
+  <label>Тело, мл/ч <input id="iBody" type="number" min="0" max="6000" style="width:90px"></label>
+  <button id="bRates">Сохранить скорости</button>
+ </div>
+</div>
 <div class="panel"><h2>Уставки РМ2м / режимов</h2>
  <table><tr><td>Разгон (GPIO1)</td><td id="sRaz">—</td></tr>
  <tr><td>Пауза (GPIO2)</td><td id="sPau">—</td></tr>
@@ -84,6 +101,16 @@ async function st(){try{
  document.getElementById('bRect').className=d.mode=='RECT'?'on':'';
  document.getElementById('bNbk').className=d.mode=='NBK'?'on':'';
  document.getElementById('alarm').textContent=d.alarm?('ТРЕВОГА: '+d.alarmMsg):'';
+ document.getElementById('sVH').textContent=d.vHeads?'ОТКРЫТ':'закрыт';
+ document.getElementById('sVB').textContent=d.vBody?'ОТКРЫТ':'закрыт';
+ document.getElementById('sVolH').textContent=d.volHead;
+ document.getElementById('sVolB').textContent=d.volBody;
+ document.getElementById('bHeads').className=d.selPhase=='HEADS'?'on':'';
+ document.getElementById('bBody').className=d.selPhase=='BODY'?'on':'';
+ if(!document.getElementById('iHeads').matches(':focus'))
+   document.getElementById('iHeads').value=d.headsRate;
+ if(!document.getElementById('iBody').matches(':focus'))
+   document.getElementById('iBody').value=d.bodyRate;
  if(d.log){const el=document.getElementById('log');el.textContent=d.log.join('\n');el.scrollTop=el.scrollHeight;}
 }catch(e){document.getElementById('status').textContent='Нет связи...'}}
 async function cmd(c){await fetch('/api/cmd?c='+c,{method:'POST'});
@@ -91,5 +118,9 @@ async function cmd(c){await fetch('/api/cmd?c='+c,{method:'POST'});
 bRect.onclick=()=>cmd('mode_rect'); bNbk.onclick=()=>cmd('mode_nbk');
 bRazgon.onclick=()=>cmd('razgon'); bPause.onclick=()=>cmd('pause');
 bStart.onclick=()=>cmd('start'); bStop.onclick=()=>cmd('stop');
+bHeads.onclick=()=>cmd('sel_heads'); bBody.onclick=()=>cmd('sel_body');
+bSelStop.onclick=()=>cmd('sel_stop'); bVolReset.onclick=()=>cmd('sel_reset');
+bRates.onclick=()=>{fetch('/api/set?heads='+iHeads.value+'&body='+iBody.value,{method:'POST'})
+ .then(()=>{document.getElementById('status').textContent='Скорости сохранены';st();});};
 st(); poll=setInterval(st,2000);
 </script></body></html>)HTML";
