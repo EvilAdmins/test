@@ -9,6 +9,9 @@
 #include <DallasTemperature.h>
 #include <PZEM004Tv30.h>
 #include <Adafruit_SSD1306.h>
+#include <WiFi.h>
+#include <ESPAsyncWebServer.h>
+#include "web.h"
 
 #include "config.h"
 
@@ -37,9 +40,23 @@ String alarmMsg = "";
 
 uint32_t lastLcd = 0, lastDs = 0, lastPzem = 0;
 
+// ---------- Веб-интерфейс ----------
+AsyncWebServer server(WEB_PORT);
+bool razgonOn = false, pauseOn = false;
+bool running = false;                       // процесс запущен (Старт)
+String webLog[20]; int webLogIdx = 0;       // кольцевой журнал для страницы
+
+void webLogAdd(const String& s) {
+  uint32_t sec = millis() / 1000;
+  webLog[webLogIdx] = String(sec / 60) + "м " + String(sec % 60) + "с  " + s;
+  webLogIdx = (webLogIdx + 1) % 20;
+}
+
 // ---------- Управление РМ2м ----------
-void rm2mRazgon(bool on) { digitalWrite(PIN_RM2M_RAZGON, on ? HIGH : LOW); }
-void rm2mPause(bool on)  { digitalWrite(PIN_RM2M_PAUSE, on ? HIGH : LOW); }
+void rm2mRazgon(bool on) { digitalWrite(PIN_RM2M_RAZGON, on ? HIGH : LOW); razgonOn = on;
+  webLogAdd(on ? "Разгон ВКЛ" : "Разгон ВЫКЛ"); }
+void rm2mPause(bool on)  { digitalWrite(PIN_RM2M_PAUSE, on ? HIGH : LOW); pauseOn = on;
+  webLogAdd(on ? "Пауза отбора ВКЛ" : "Пауза отбора ВЫКЛ"); }
 
 void setPowerMode(bool razgon) {
   // РМ2м: разгон = полная мощность (выход колонны на режим);
@@ -176,6 +193,59 @@ void drawLcd() {
 }
 
 // ---------- Setup / Loop ----------
+// ---------- Веб-сервер ----------
+void handleCmd(const String& c) {
+  webLogAdd("Команда: " + c);
+  if (c == "mode_rect") { mode = MODE_RECT; running = false; }
+  else if (c == "mode_nbk") { mode = MODE_NBK; running = false; }
+  else if (c == "razgon") { alarm = false; digitalWrite(PIN_BUZZER, LOW); setPowerMode(true); running = true; }
+  else if (c == "pause") { rm2mPause(true); }
+  else if (c == "start") { alarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW); running = true;
+    rm2mPause(false); webLogAdd("Старт процесса"); }
+  else if (c == "stop") { emergencyStop("Стоп по команде"); digitalWrite(PIN_BUZZER, LOW); running = false; }
+}
+
+void webSetup() {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  Serial.print("Wi-Fi");
+  for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) { delay(500); Serial.print('.'); }
+  Serial.println();
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("Веб-интерфейс: http://"); Serial.println(WiFi.localIP());
+    webLogAdd("IP: " + WiFi.localIP().toString());
+  } else webLogAdd("Wi-Fi не подключен!");
+
+  server.on("/", HTTP_GET, [](AsyncWebServerRequest* r) {
+    r->send_P(200, "text/html", WEB_PAGE);
+  });
+  server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest* r) {
+    String s = "{\"cube\":" + String(tCube, 1) + ",\"tsarga\":" + String(tTsarga, 2) +
+      ",\"tca\":" + String(tTca, 1) + ",\"spare\":" + String(tSpare, 1) +
+      ",\"water1\":" + String(tWater1, 1) + ",\"water2\":" + String(tWater2, 1) +
+      ",\"flow\":" + String(flowLmin, 2) + ",\"press\":" + String(pressureKpa, 1) +
+      ",\"power\":" + String(powerW, 0) + ",\"energy\":" + String(energyKwh, 2) +
+      ",\"sel\":" + String(selectionRate, 0) +
+      ",\"mode\":\"" + String(mode == MODE_RECT ? "RECT" : "NBK") + "\"" +
+      ",\"razgon\":" + String(razgonOn ? "true" : "false") +
+      ",\"pause\":" + String(pauseOn ? "true" : "false") +
+      ",\"running\":" + String(running ? "true" : "false") +
+      ",\"alarm\":" + String(alarm ? "true" : "false") +
+      ",\"alarmMsg\":\"" + alarmMsg + "\",\"log\":[";
+    for (int i = 0; i < 20; i++) {
+      const String& line = webLog[(webLogIdx + i) % 20];
+      if (line.length()) s += "\"" + line + "\"" + (i < 19 ? "," : "");
+    }
+    s += "]}";
+    r->send(200, "application/json", s);
+  });
+  server.on("/api/cmd", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (r->hasParam("c")) handleCmd(r->getParam("c")->value());
+    r->send(200, "text/plain", "ok");
+  });
+  server.begin();
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_RM2M_RAZGON, OUTPUT); digitalWrite(PIN_RM2M_RAZGON, LOW);
@@ -193,6 +263,8 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(PIN_WATER_FLOW), flowIsr, RISING);
 
   analogReadResolution(12);
+
+  webSetup();
 }
 
 void loop() {
@@ -202,7 +274,7 @@ void loop() {
   if (now - lastPzem >= 1000) { lastPzem = now; readPzem(); }
   readPressure();
   checkSafety();
-  if (!alarm) {
+  if (!alarm && running) {
     if (mode == MODE_RECT) rect_process(); else nbk_process();
   }
   if (digitalRead(PIN_BTN) == LOW) {  // короткое нажатие: смена режима

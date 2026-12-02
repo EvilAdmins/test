@@ -33,6 +33,11 @@
 #define PRESSURE_ZERO_V   0.33f    // напряжение при нулевом давлении, В
 #define PRESSURE_KPA_PER_V 100.0f  // кПа на вольт (подобрать по паспорту датчика)
 
+// ---------- Wi-Fi и веб-интерфейс ----------
+#define WIFI_SSID        "MyWiFi"     // имя сети
+#define WIFI_PASS        "password"   // пароль сети
+#define WEB_PORT         80           // порт веб-сервера
+
 // ---------- Уставки и пороги ----------
 #define CUBE_TEMP_MAX         100.0f  // аварийная Т куба, °C
 #define PRESSURE_ALARM_KPA    25.0f   // аварийное давление в кубе, кПа
