@@ -44,6 +44,9 @@ th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #2a3340}
 .badge{padding:3px 10px;border-radius:12px;font-size:.8rem;font-weight:700;background:var(--warn);color:#111}
 #logBox{font-family:monospace;font-size:.78rem;white-space:pre-wrap;max-height:280px;overflow-y:auto;background:#0f141b;border-radius:8px;padding:8px}
 .note{font-size:.75rem;opacity:.7;margin-top:6px}
+/* Режим «Облако»: на страницах (кроме «Сеть») активны только аварийный стоп и вода */
+body[data-src="cloud"] section:not(#t-net) button:not(.cloud-allow){opacity:.3;pointer-events:none}
+body[data-src="cloud"] section:not(#t-net) input:not(.cloud-allow){opacity:.4;pointer-events:none}
 @media(max-width:640px){.grid{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}.card .v{font-size:1.15rem}}
 </style></head><body>
 <h1>Автоматика — контроль <span id="wifiInd" style="font-size:.8rem;font-weight:400;opacity:.8"></span> <span id="clk" style="font-size:.85rem;font-weight:400;opacity:.7"></span> <span id="sdInd" style="font-size:.75rem;font-weight:400;opacity:.7"></span> <span id="alarmBadge" class="badge" style="display:none">АВАРИЯ</span></h1>
@@ -75,7 +78,7 @@ th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #2a3340}
    <button class="cmd" id="qRaz">Разгон</button>
    <button class="cmd" id="qPause">Пауза отбора</button>
    <button class="cmd go" id="qStart">Старт</button>
-   <button class="cmd stop" id="qStop">Стоп</button>
+   <button class="cmd stop cloud-allow" id="qStop" title="Аварийный стоп — доступен и из облака">Стоп</button>
   </div>
   <div class="row" style="margin-top:8px"><span>Режим отбора: <b id="selPh">—</b></span>
    <span>Разгон: <b id="stRaz">—</b></span><span>Пауза: <b id="stPau">—</b></span></div>
@@ -121,7 +124,7 @@ th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #2a3340}
   <div class="row">
    <span>Клапан воды (НО):</span>
    <span class="seg" id="waterSeg" role="radiogroup">
-    <button data-w="auto">АВТО</button><button data-w="off">ВЫКЛ</button><button data-w="on">ВКЛ</button></span>
+    <button class="cloud-allow" data-w="auto">АВТО</button><button class="cloud-allow" data-w="off">ВЫКЛ</button><button class="cloud-allow" data-w="on">ВКЛ</button></span>
    <span id="waterHint" style="font-size:.8rem;opacity:.7"></span>
   </div>
   <div class="row" style="margin-top:8px">
@@ -170,6 +173,32 @@ th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #2a3340}
 
 <!-- ===== СЕТЬ ===== -->
 <section id="t-net" hidden>
+ <div class="panel"><h2>Источник управления</h2>
+  <div class="row">
+   <label><input type="radio" name="src" value="local"> Локально (IP куба)</label>
+   <label><input type="radio" name="src" value="cloud"> Облако (MQTT, из интернета)</label>
+  </div>
+  <p class="note">«Локально» — полное управление: морда общается с кубом напрямую.
+  «Облако» — команды идут через MQTT-брокер, из интернета активны только
+  <b>аварийный стоп</b> и <b>клапан воды</b>; процесс идёт по настройкам, заданным
+  на устройстве в домашней сети. Облачное управление — на странице
+  https://eviladmins.github.io/avtomatika-ui/ (вкладка «Сеть»).</p>
+ </div>
+ <div class="panel"><h2>Облако (MQTT-брокер)</h2>
+  <div class="row">
+   <label>Брокер <input id="mqHost" style="width:170px" placeholder="xxx.s1.eu.hivemq.cloud"></label>
+   <label>Порт <input id="mqPort" type="number" style="width:70px" value="8883"></label>
+   <label>ID устройства <input id="mqDev" style="width:100px" value="kolonna1"></label>
+  </div>
+  <div class="row" style="margin-top:6px">
+   <label>Логин <input id="mqUser" style="width:130px"></label>
+   <label>Пароль <input id="mqPass" type="password" style="width:130px"></label>
+   <button class="cmd" id="mqSave">Сохранить и перезагрузить</button>
+  </div>
+  <p class="note">Сейчас: <b id="mqNow">—</b>. Бесплатные TLS-брокеры: HiveMQ Cloud, EMQX Cloud.
+  Морда с GitHub Pages подключается к тому же брокеру по wss:// и тем же темам
+  (avtomatika/&lt;id&gt;/telemetry и /cmd/). Настройки хранятся в памяти и копируются на SD-карту.</p>
+ </div>
  <div class="panel"><h2>Состояние сети</h2>
   <div class="row">
    <span>Режим: <b id="netMode">—</b></span>
@@ -276,6 +305,24 @@ $("uiUpd").onclick=()=>{
  fetch("/api/ui_update",{method:"POST"})
  .then(r=>r.ok?alert("Обновление запущено. Результат смотрите во вкладке «Журнал», затем обновите страницу (Ctrl+F5)."):r.text().then(t=>alert("Не удалось: "+t)));
 };
+// --- источник управления: локально / облако (выбор сохраняется в браузере) ---
+function applySrc(){
+ document.body.dataset.src=localStorage.getItem("src")||"local";
+ document.querySelectorAll('input[name="src"]').forEach(x=>x.checked=(x.value===document.body.dataset.src));
+}
+document.querySelectorAll('input[name="src"]').forEach(x=>x.onchange=()=>{
+ localStorage.setItem("src",x.value);applySrc();
+ if(x.value==="cloud")alert("Режим «Облако»: активны только аварийный стоп и клапан воды.\nУправление из интернета — на странице https://eviladmins.github.io/avtomatika-ui/");
+});
+applySrc();
+// --- облако (MQTT): сохранение настроек брокера (POST /api/mqtt + перезагрузка) ---
+$("mqSave").onclick=()=>{
+ fetch("/api/mqtt",{method:"POST",body:new URLSearchParams({
+  host:$("mqHost").value,port:$("mqPort").value||8883,dev:$("mqDev").value||"kolonna1",
+  user:$("mqUser").value,pass:$("mqPass").value})})
+ .then(r=>{ if(r.ok)alert("Настройки облака сохранены. Автоматика перезагружается (~30 секунд).");
+   else alert("Ошибка сохранения настроек MQTT"); });
+};
 
 // --- отрисовка статуса ---
 function fmt(t){return t>0?t.toFixed(1):"—";}
@@ -288,6 +335,9 @@ function render(){
  $("netIp").textContent=ST.ip||"—";
  $("netRssi").textContent=ST.wifi=="ap+sta"?((ST.rssi||0)+" дБм"):"—";
  $("wfNow").textContent=ST.wifi=="ap+sta"?("подключена к домашней сети, IP "+ST.ip+", http://avtomatika.local"):("не подключена — доступ через собственную сеть автоматики");
+ $("mqNow").textContent=(ST.mqHost?"брокер "+ST.mqHost+":"+ST.mqPort+", id "+ST.mqDev:"не настроен")+", "+(ST.mqtt?"подключён":"нет связи");
+ if(!filled&&ST.mqHost!==undefined){$("mqHost").value=ST.mqHost||"";$("mqPort").value=ST.mqPort||8883;
+  $("mqUser").value=ST.mqUser||"";$("mqDev").value=ST.mqDev||"kolonna1";}
  $("vCube").textContent=fmt(ST.cube);$("vTs1").textContent=fmt(ST.tsarga);
  $("vTs2").textContent=fmt(ST.steam);$("vTca").textContent=fmt(ST.tca);
  $("vW1").textContent=fmt(ST.water1);$("vW2").textContent=fmt(ST.water2);

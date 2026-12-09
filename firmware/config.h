@@ -95,6 +95,19 @@
 // требует домашнюю сеть и SD-карту; index.html пишется на карту /www/)
 #define UI_GITHUB_URL    "https://raw.githubusercontent.com/EvilAdmins/avtomatika-ui/main/index.html"
 
+// ---------- Облако (MQTT): удалённое управление из интернета ----------
+// Устройство (в домашней сети) и веб-морда с GitHub Pages подключаются к
+// одному брокеру (HiveMQ Cloud / EMQX Cloud, TLS). Настройки брокера задаются
+// во вкладке «Сеть» веб-морды и хранятся в NVS+SD; ниже — умолчания.
+// Безопасность: из облака принимаются ТОЛЬКО «аварийный стоп» и клапан воды.
+#define MQTT_DEFAULT_HOST  ""            // адрес брокера (напр. xxx.s1.eu.hivemq.cloud)
+#define MQTT_DEFAULT_PORT  8883          // TLS-порт брокера
+#define MQTT_DEFAULT_USER  ""
+#define MQTT_DEFAULT_PASS  ""
+#define MQTT_DEFAULT_DEVID "kolonna1"    // имя устройства: темы avtomatika/<id>/...
+#define MQTT_TOPIC_BASE    "avtomatika"  // база тем: avtomatika/<id>/telemetry и /cmd/#
+#define MQTT_TELEMETRY_MS  2000UL        // период телеметрии, мс
+
 // ---------- Уставки и пороги аварий (как в веб-морде «Пороги аварий») ----------
 #define CUBE_TEMP_MAX         100.0f  // аварийная Т куба, °C
 #define PRESSURE_ALARM_KPA    25.0f   // аварийное давление в кубе, кПа

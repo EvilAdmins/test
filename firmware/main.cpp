@@ -17,6 +17,7 @@
 #include <ESPmDNS.h>                   // http://avtomatika.local в домашней сети
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>          // скачивание морды с GitHub (HTTPS)
+#include <PubSubClient.h>              // облако: MQTT (удалённое управление)
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
 #include "web.h"
@@ -35,6 +36,13 @@ String wifiSsid = "", wifiPass = "";   // учётные данные домаш
 bool staConnected = false;             // подключена ли домашняя сеть
 String apSsid = WIFI_AP_SSID, apPass = WIFI_AP_PASS; // собственная сеть автоматики (NVS+SD, веб-морда)
 volatile bool uiUpdReq = false;        // запрос на обновление морды с GitHub
+// Облако (MQTT): удалённое управление из интернета. Настройки брокера — NVS+SD,
+// вкладка «Сеть». Из облака принимаются только аварийный стоп и клапан воды.
+String mqttHost = MQTT_DEFAULT_HOST, mqttUser = MQTT_DEFAULT_USER;
+String mqttPass = MQTT_DEFAULT_PASS, mqttDevId = MQTT_DEFAULT_DEVID;
+uint16_t mqttPort = MQTT_DEFAULT_PORT;
+bool mqttOk = false;                   // подключён ли брокер
+uint32_t lastMqttTry = 0, lastTelemetry = 0;
 Preferences nvs;   // хранение настроек веб-морды (как localStorage в браузере)
 
 // ---------- Состояние ----------
@@ -422,6 +430,11 @@ void settingsSave() {
   nvs.putString("wpass", wifiPass);
   nvs.putString("apssid", apSsid);    // собственная сеть — через вкладку «Сеть»
   nvs.putString("appass", apPass);
+  nvs.putString("mqhost", mqttHost);  // облако (MQTT) — через вкладку «Сеть»
+  nvs.putUShort("mqport", mqttPort);
+  nvs.putString("mquser", mqttUser);
+  nvs.putString("mqpass", mqttPass);
+  nvs.putString("mqdev", mqttDevId);
   nvs.end();
   sdSettingsBackup();                   // копия всех калибровок и настроек на карту
 }
@@ -448,6 +461,11 @@ void settingsLoad() {
   wifiPass = nvs.getString("wpass", "");
   apSsid = nvs.getString("apssid", apSsid);
   apPass = nvs.getString("appass", apPass);
+  mqttHost = nvs.getString("mqhost", mqttHost);
+  mqttPort = nvs.getUShort("mqport", mqttPort);
+  mqttUser = nvs.getString("mquser", mqttUser);
+  mqttPass = nvs.getString("mqpass", mqttPass);
+  mqttDevId = nvs.getString("mqdev", mqttDevId);
   nvs.end();
 }
 
@@ -466,6 +484,8 @@ void sdSettingsBackup() {
   for (int i = 0; i < 6; i++) f.printf("dsOff%d=%.3f\n", i, dsOffset[i]);
   f.printf("ssid=%s\nwpass=%s\n", wifiSsid.c_str(), wifiPass.c_str());
   f.printf("apssid=%s\nappass=%s\n", apSsid.c_str(), apPass.c_str());
+  f.printf("mqhost=%s\nmqport=%d\nmquser=%s\nmqpass=%s\nmqdev=%s\n",
+           mqttHost.c_str(), mqttPort, mqttUser.c_str(), mqttPass.c_str(), mqttDevId.c_str());
   f.close();
 }
 
@@ -497,6 +517,11 @@ void sdSettingsRestore() {              // файл на карте перекр
     else if (k == "wpass")  wifiPass = v;
     else if (k == "apssid") apSsid = v;
     else if (k == "appass") apPass = v;
+    else if (k == "mqhost") mqttHost = v;
+    else if (k == "mqport") mqttPort = (uint16_t)v.toInt();
+    else if (k == "mquser") mqttUser = v;
+    else if (k == "mqpass") mqttPass = v;
+    else if (k == "mqdev")  mqttDevId = v;
     else if (k.startsWith("dsOff") && k.length() > 5) {
       int i = k.substring(5).toInt();
       if (i >= 0 && i < 6) { dsOffset[i] = val; }
@@ -522,6 +547,7 @@ void handleCmd(const String& c) {
     webLogAdd("Старт процесса"); }
   else if (c == "stop") { digitalWrite(PIN_BUZZER, LOW); alarm = false; alarmMsg = "";
     processFinish(); }                    // итог (время, кВт·ч, литры) в журнал
+  else if (c == "estop") emergencyStop("Аварийный стоп");   // доступен и из облака
   // --- отбор ---
   else if (c == "sel_heads")  selectionStart(SEL_HEADS);   // узел №1 — головы основные
   else if (c == "sel_body")   selectionStart(SEL_BODY);    // узел №2 — тело
@@ -577,12 +603,77 @@ void uiUpdateFromGithub() {
   }
 }
 
+// ---------- Облако (MQTT): телеметрия и ограниченные команды из интернета ----------
+// Устройство подключается к брокеру ТОЛЬКО из домашней сети (STA). Из облака
+// принимаются только: «estop» (аварийный стоп) и управление клапаном воды —
+// процесс идёт по настройкам, заданным на устройстве в домашней сети.
+WiFiClientSecure mqttSecure;
+PubSubClient mqtt(mqttSecure);
+
+void mqttCallback(char* topic, byte* payload, unsigned int len) {
+  String t = String(topic), p;
+  for (unsigned int i = 0; i < len; i++) p += (char)payload[i];
+  String base = String(MQTT_TOPIC_BASE) + "/" + mqttDevId + "/cmd/";
+  if (!t.startsWith(base)) return;
+  String cmd = t.substring(base.length());
+  webLogAdd("Команда из облака: " + cmd);
+  if (cmd == "estop")        emergencyStop("Аварийный стоп (из интернета)");
+  else if (cmd == "water_on")  { wMode = W_MAN_ON;  webLogAdd("Вода: ВКЛ (облако)"); }
+  else if (cmd == "water_off") { wMode = W_MAN_OFF; webLogAdd("Вода: ВЫКЛ (облако)"); }
+  else if (cmd == "water_auto"){ wMode = W_AUTO;    webLogAdd("Вода: АВТО (облако)"); }
+  else webLogAdd("Из облака команда не принята (запрещено): " + cmd);
+}
+
+void mqttConnect() {                    // вызывается из loop при неудаче (не чаще 5 с)
+  if (!staConnected || !mqttHost.length()) return;
+  mqttSecure.setInsecure();             // публичные брокеры: без проверки сертификата
+  mqtt.setServer(mqttHost.c_str(), mqttPort);
+  mqtt.setCallback(mqttCallback);
+  String cid = String("avtomatika-") + mqttDevId + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+  mqttOk = mqtt.connect(cid.c_str(), mqttUser.c_str(), mqttPass.c_str());
+  if (mqttOk) {
+    mqtt.subscribe((String(MQTT_TOPIC_BASE) + "/" + mqttDevId + "/cmd/+").c_str());
+    webLogAdd("Облако (MQTT): подключено к " + mqttHost + ", id=" + mqttDevId);
+  } else webLogAdd("Облако (MQTT): не подключился (" + String(mqtt.state()) + ")");
+}
+
+void mqttTelemetry() {                  // компактный статус в облако раз в 2 с
+  if (!mqttOk || !mqtt.connected()) return;
+  String s = "{\"cube\":" + String(tCube, 1) + ",\"tsarga\":" + String(tTsarga, 2) +
+    ",\"steam\":" + String(tSteam, 2) + ",\"tca\":" + String(tTca, 1) +
+    ",\"water1\":" + String(tWater1, 1) + ",\"water2\":" + String(tWater2, 1) +
+    ",\"press\":" + String(pressureKpa, 1) + ",\"flow\":" + String(flowLmin, 2) +
+    ",\"power\":" + String(powerW, 0) + ",\"energy\":" + String(energyKwh, 2) +
+    ",\"running\":" + String(running ? "true" : "false") +
+    ",\"alarm\":" + String(alarm ? "true" : "false") +
+    ",\"alarmMsg\":\"" + alarmMsg + "\"" +
+    ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
+    ",\"time\":\"" + rtcNowStr() + "\"}";
+  mqtt.publish((String(MQTT_TOPIC_BASE) + "/" + mqttDevId + "/telemetry").c_str(), s.c_str());
+}
+
 void webSetup() {
   // ---------- Запрос обновления морды с GitHub (POST /api/ui_update) ----------
   // Само скачивание выполняется в loop() по флагу — веб-сервер не блокируется.
   server.on("/api/ui_update", HTTP_POST, [](AsyncWebServerRequest* r) {
     if (sdOk && staConnected) { uiUpdReq = true; r->send(200, "text/plain", "started"); }
     else r->send(400, "text/plain", sdOk ? "нужна домашняя сеть" : "SD-карта не найдена");
+  });
+
+  // Настройки облака (MQTT): POST /api/mqtt (host, port, user, pass, dev) + перезагрузка
+  server.on("/api/mqtt", HTTP_POST, [](AsyncWebServerRequest* r) {
+    mqttHost = r->hasParam("host", true) ? r->getParam("host", true)->value() : "";
+    if (r->hasParam("port", true)) mqttPort = r->getParam("port", true)->value().toInt();
+    if (!mqttPort) mqttPort = MQTT_DEFAULT_PORT;
+    mqttUser = r->hasParam("user", true) ? r->getParam("user", true)->value() : "";
+    mqttPass = r->hasParam("pass", true) ? r->getParam("pass", true)->value() : "";
+    if (r->hasParam("dev", true) && r->getParam("dev", true)->value().length())
+      mqttDevId = r->getParam("dev", true)->value();
+    settingsSave();                    // NVS + копия на SD (/settings.cfg)
+    webLogAdd("Настройки облака (MQTT) сохранены, перезагрузка...");
+    r->send(200, "text/plain", "ok");
+    delay(500);
+    ESP.restart();
   });
   // ---------- Точка доступа: поднимается ВСЕГДА ----------
   // Автоматика сама раздаёт сеть «Avtomatika-RC»: подключаешься к ней
@@ -667,6 +758,11 @@ void webSetup() {
       ",\"ip\":\"" + String(staConnected ? WiFi.localIP().toString()
                                          : WiFi.softAPIP().toString()) + "\"" +
       ",\"ap\":\"" + apSsid + "\"" +
+      // облако (MQTT): подключён ли брокер и его настройки для вкладки «Сеть»
+      ",\"mqtt\":" + String(mqttOk && mqtt.connected() ? "true" : "false") +
+      ",\"mqHost\":\"" + mqttHost + "\",\"mqPort\":" + String(mqttPort) +
+      ",\"mqUser\":\"" + mqttUser + "\",\"mqDev\":\"" + mqttDevId + "\"" +
+      ",\"rssi\":" + String(staConnected ? WiFi.RSSI() : 0) +
       ",\"apIp\":\"" + WiFi.softAPIP().toString() + "\"" +
       ",\"apSsid\":\"" + apSsid + "\"" +
       ",\"apPass\":\"" + apPass + "\"" +
@@ -810,4 +906,13 @@ void loop() {
     delay(300);
   }
   if (now - lastLcd >= 500) { lastLcd = now; drawLcd(); }
+  // ---------- Облако (MQTT): поддержка связи + телеметрия ----------
+  if (staConnected && mqttHost.length()) {
+    if (now - lastMqttTry >= 5000) {   // пересоединение не чаще раза в 5 с
+      lastMqttTry = now;
+      if (!mqtt.connected()) mqttConnect();
+    }
+    mqtt.loop();
+    if (now - lastTelemetry >= MQTT_TELEMETRY_MS) { lastTelemetry = now; mqttTelemetry(); }
+  }
 }
