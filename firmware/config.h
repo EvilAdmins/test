@@ -97,16 +97,21 @@
 
 // ---------- Облако (MQTT): удалённое управление из интернета ----------
 // Устройство (в домашней сети) и веб-морда с GitHub Pages подключаются к
-// одному брокеру (HiveMQ Cloud / EMQX Cloud, TLS). Настройки брокера задаются
-// во вкладке «Сеть» веб-морды и хранятся в NVS+SD; ниже — умолчания.
+// одному брокеру — Clusterfly (srv2.clusterfly.ru), российский бесплатный
+// сервис. Устройство — SSL-порт 9992, веб-морда — wss://...:9994.
+// Темы ОБЯЗАНЫ начинаться с логина (правило Clusterfly):
+// user_XXXX/avtomatika/<id>/telemetry и .../cmd/+
+// Настройки задаются во вкладке «Сеть» веб-морды и хранятся в NVS+SD;
+// ниже — умолчания. Пароль брокера в прошивку не зашит — вписать в «Сети».
+// Ограничение сервиса: не чаще 1 обращения в секунду (телеметрия раз в 2 с).
 // Безопасность: из облака принимаются ТОЛЬКО «аварийный стоп» и клапан воды.
-#define MQTT_DEFAULT_HOST  ""            // адрес брокера (напр. xxx.s1.eu.hivemq.cloud)
-#define MQTT_DEFAULT_PORT  8883          // TLS-порт брокера
-#define MQTT_DEFAULT_USER  ""
-#define MQTT_DEFAULT_PASS  ""
-#define MQTT_DEFAULT_DEVID "kolonna1"    // имя устройства: темы avtomatika/<id>/...
-#define MQTT_TOPIC_BASE    "avtomatika"  // база тем: avtomatika/<id>/telemetry и /cmd/#
-#define MQTT_TELEMETRY_MS  2000UL        // период телеметрии, мс
+#define MQTT_DEFAULT_HOST  "srv2.clusterfly.ru"
+#define MQTT_DEFAULT_PORT  9992          // SSL-порт Clusterfly для устройств
+#define MQTT_DEFAULT_USER  "user_22167709"
+#define MQTT_DEFAULT_PASS  ""            // пароль брокера — вписать во вкладке «Сеть»
+#define MQTT_DEFAULT_DEVID "kolonna1"    // имя устройства: user_XXXX/avtomatika/<id>/...
+#define MQTT_TOPIC_BASE    "avtomatika"  // средняя часть тем: user_XXXX/avtomatika/<id>/...
+#define MQTT_TELEMETRY_MS  2000UL        // период телеметрии, мс (лимит сервиса 1 с)
 
 // ---------- Уставки и пороги аварий (как в веб-морде «Пороги аварий») ----------
 #define CUBE_TEMP_MAX         100.0f  // аварийная Т куба, °C

@@ -610,10 +610,15 @@ void uiUpdateFromGithub() {
 WiFiClientSecure mqttSecure;
 PubSubClient mqtt(mqttSecure);
 
+// База тем по правилам Clusterfly: <логин>/avtomatika/<id> (префикс логина обязателен)
+String mqttTopicBase() {
+  return mqttUser + "/" + MQTT_TOPIC_BASE + "/" + mqttDevId;
+}
+
 void mqttCallback(char* topic, byte* payload, unsigned int len) {
   String t = String(topic), p;
   for (unsigned int i = 0; i < len; i++) p += (char)payload[i];
-  String base = String(MQTT_TOPIC_BASE) + "/" + mqttDevId + "/cmd/";
+  String base = mqttTopicBase() + "/cmd/";
   if (!t.startsWith(base)) return;
   String cmd = t.substring(base.length());
   webLogAdd("Команда из облака: " + cmd);
@@ -629,10 +634,11 @@ void mqttConnect() {                    // вызывается из loop при
   mqttSecure.setInsecure();             // публичные брокеры: без проверки сертификата
   mqtt.setServer(mqttHost.c_str(), mqttPort);
   mqtt.setCallback(mqttCallback);
-  String cid = String("avtomatika-") + mqttDevId + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+  // Уникальный ClientID на устройство (правило Clusterfly): user_XXXX_avtomatika_<id>-<mac>
+  String cid = mqttUser + "_avtomatika_" + mqttDevId + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
   mqttOk = mqtt.connect(cid.c_str(), mqttUser.c_str(), mqttPass.c_str());
   if (mqttOk) {
-    mqtt.subscribe((String(MQTT_TOPIC_BASE) + "/" + mqttDevId + "/cmd/+").c_str());
+    mqtt.subscribe((mqttTopicBase() + "/cmd/+").c_str());
     webLogAdd("Облако (MQTT): подключено к " + mqttHost + ", id=" + mqttDevId);
   } else webLogAdd("Облако (MQTT): не подключился (" + String(mqtt.state()) + ")");
 }
@@ -649,7 +655,7 @@ void mqttTelemetry() {                  // компактный статус в 
     ",\"alarmMsg\":\"" + alarmMsg + "\"" +
     ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
     ",\"time\":\"" + rtcNowStr() + "\"}";
-  mqtt.publish((String(MQTT_TOPIC_BASE) + "/" + mqttDevId + "/telemetry").c_str(), s.c_str());
+  mqtt.publish((mqttTopicBase() + "/telemetry").c_str(), s.c_str());
 }
 
 void webSetup() {

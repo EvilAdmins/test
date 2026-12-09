@@ -186,8 +186,8 @@ body[data-src="cloud"] section:not(#t-net) input:not(.cloud-allow){opacity:.4;po
  </div>
  <div class="panel"><h2>Облако (MQTT-брокер)</h2>
   <div class="row">
-   <label>Брокер <input id="mqHost" style="width:170px" placeholder="xxx.s1.eu.hivemq.cloud"></label>
-   <label>Порт <input id="mqPort" type="number" style="width:70px" value="8883"></label>
+   <label>Брокер <input id="mqHost" style="width:170px" placeholder="srv2.clusterfly.ru"></label>
+   <label>Порт (SSL) <input id="mqPort" type="number" style="width:70px" value="9992"></label>
    <label>ID устройства <input id="mqDev" style="width:100px" value="kolonna1"></label>
   </div>
   <div class="row" style="margin-top:6px">
@@ -195,9 +195,10 @@ body[data-src="cloud"] section:not(#t-net) input:not(.cloud-allow){opacity:.4;po
    <label>Пароль <input id="mqPass" type="password" style="width:130px"></label>
    <button class="cmd" id="mqSave">Сохранить и перезагрузить</button>
   </div>
-  <p class="note">Сейчас: <b id="mqNow">—</b>. Бесплатные TLS-брокеры: HiveMQ Cloud, EMQX Cloud.
-  Морда с GitHub Pages подключается к тому же брокеру по wss:// и тем же темам
-  (avtomatika/&lt;id&gt;/telemetry и /cmd/). Настройки хранятся в памяти и копируются на SD-карту.</p>
+  <p class="note">Сейчас: <b id="mqNow">—</b>. Брокер Clusterfly: устройство — SSL-порт 9992,
+  морда с GitHub Pages — wss://srv2.clusterfly.ru:9994, логин/пароль — из личного кабинета.
+  Темы начинаются с логина: user_XXXX/avtomatika/&lt;id&gt;/telemetry и .../cmd/
+  (префикс обязателен по правилам сервиса). Настройки хранятся в памяти и копируются на SD-карту.</p>
  </div>
  <div class="panel"><h2>Состояние сети</h2>
   <div class="row">
@@ -318,7 +319,7 @@ applySrc();
 // --- облако (MQTT): сохранение настроек брокера (POST /api/mqtt + перезагрузка) ---
 $("mqSave").onclick=()=>{
  fetch("/api/mqtt",{method:"POST",body:new URLSearchParams({
-  host:$("mqHost").value,port:$("mqPort").value||8883,dev:$("mqDev").value||"kolonna1",
+  host:$("mqHost").value,port:$("mqPort").value||9992,dev:$("mqDev").value||"kolonna1",
   user:$("mqUser").value,pass:$("mqPass").value})})
  .then(r=>{ if(r.ok)alert("Настройки облака сохранены. Автоматика перезагружается (~30 секунд).");
    else alert("Ошибка сохранения настроек MQTT"); });
@@ -336,7 +337,7 @@ function render(){
  $("netRssi").textContent=ST.wifi=="ap+sta"?((ST.rssi||0)+" дБм"):"—";
  $("wfNow").textContent=ST.wifi=="ap+sta"?("подключена к домашней сети, IP "+ST.ip+", http://avtomatika.local"):("не подключена — доступ через собственную сеть автоматики");
  $("mqNow").textContent=(ST.mqHost?"брокер "+ST.mqHost+":"+ST.mqPort+", id "+ST.mqDev:"не настроен")+", "+(ST.mqtt?"подключён":"нет связи");
- if(!filled&&ST.mqHost!==undefined){$("mqHost").value=ST.mqHost||"";$("mqPort").value=ST.mqPort||8883;
+ if(!filled&&ST.mqHost!==undefined){$("mqHost").value=ST.mqHost||"";$("mqPort").value=ST.mqPort||9992;
   $("mqUser").value=ST.mqUser||"";$("mqDev").value=ST.mqDev||"kolonna1";}
  $("vCube").textContent=fmt(ST.cube);$("vTs1").textContent=fmt(ST.tsarga);
  $("vTs2").textContent=fmt(ST.steam);$("vTca").textContent=fmt(ST.tca);
