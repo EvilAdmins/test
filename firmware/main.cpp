@@ -1,7 +1,8 @@
 // =====================================================================
-// Автоматика «тест» — Ректификация / НБК
+// Автоматика для ректификационной колонны (проект «тест»)
 // Платформа: ESP32-S3-DevKitC-1 N16R8 (Arduino, PlatformIO)
 // Образец: проект «Самовар» (LKosoj)
+// Синхронизировано с веб-интерфейсом avtomatika-ui (см. CHANGELOG.md).
 // =====================================================================
 #include <Arduino.h>
 #include <Wire.h>
@@ -9,8 +10,15 @@
 #include <DallasTemperature.h>
 #include <PZEM004Tv30.h>
 #include <Adafruit_SSD1306.h>
+#include <RTClib.h>                    // DS3231 — часы реального времени (I2C)
+#include <SPI.h>
+#include <SD.h>                        // MicroSD — журнал на карте (SPI)
 #include <WiFi.h>
+#include <ESPmDNS.h>                   // http://avtomatika.local в домашней сети
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>          // скачивание морды с GitHub (HTTPS)
 #include <ESPAsyncWebServer.h>
+#include <Preferences.h>
 #include "web.h"
 
 #include "config.h"
@@ -20,16 +28,24 @@ OneWire oneWire(PIN_ONE_WIRE);
 DallasTemperature ds(&oneWire);
 PZEM004Tv30 pzem(Serial1, PZEM_RX, PZEM_TX);
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
+RTC_DS3231 rtc;                        // DS3231 на той же шине I2C (адрес 0x68)
+bool rtcOk = false;                    // ответила ли RTC при старте
+bool sdOk = false;                     // смонтирована ли карта MicroSD
+String wifiSsid = "", wifiPass = "";   // учётные данные домашней сети (NVS+SD, веб-морда)
+bool staConnected = false;             // подключена ли домашняя сеть
+String apSsid = WIFI_AP_SSID, apPass = WIFI_AP_PASS; // собственная сеть автоматики (NVS+SD, веб-морда)
+volatile bool uiUpdReq = false;        // запрос на обновление морды с GitHub
+Preferences nvs;   // хранение настроек веб-морды (как localStorage в браузере)
 
 // ---------- Состояние ----------
-enum Mode { MODE_RECT, MODE_NBK };
-Mode mode = MODE_RECT;
+// Режим один — Ректификация (режим НБК удалён по веб-морде).
 
-float tCube = NAN, tTsarga = NAN, tTca = NAN, tWater1 = NAN, tWater2 = NAN, tSpare = NAN;
+float tCube = NAN, tTsarga = NAN, tSteam = NAN, tTca = NAN, tWater1 = NAN, tWater2 = NAN;
+float dsOffset[6] = {0, 0, 0, 0, 0, 0};   // смещения DS18B20 (калибровка, веб-морда)
 float pressureKpa = 0;
 float flowLmin = 0;
 float powerW = 0, energyKwh = 0;
-float selectionRate = 0;  // расчётная скорость отбора, мл/ч (по дельте Т царги, каркас)
+float selectionRate = 0;   // расчётная скорость отбора текущей фазы, мл/ч
 
 volatile uint32_t flowPulses = 0;
 void IRAM_ATTR flowIsr() { flowPulses++; }
@@ -40,29 +56,70 @@ String alarmMsg = "";
 
 uint32_t lastLcd = 0, lastDs = 0, lastPzem = 0;
 
+String rtcNowStr() {                   // «2026-12-08 15:40» из DS3231; при отсутствии RTC — пусто
+  if (!rtcOk) return "";
+  DateTime t = rtc.now();
+  char buf[20];
+  snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d",
+           t.year(), t.month(), t.day(), t.hour(), t.minute());
+  return String(buf);
+}
+
+// ---------- MicroSD: журнал событий на карте (/journal.csv) ----------
+// Формат строки: «дата-время; событие». Без RTC — метка от millis(). Пишем
+// только ключевые события: итоги процесса, тревоги, старт/стоп (переживают сброс питания).
+void sdLog(const String& event) {
+  if (!sdOk) return;
+  File f = SD.open("/journal.csv", FILE_APPEND);
+  if (!f) return;
+  String ts = rtcOk ? rtcNowStr() : String(millis() / 1000) + "s";
+  f.println(ts + ";" + event);
+  f.close();
+}
+
 // ---------- Веб-интерфейс ----------
 AsyncWebServer server(WEB_PORT);
 bool razgonOn = false, pauseOn = false;
 bool running = false;                       // процесс запущен (Старт)
-String webLog[20]; int webLogIdx = 0;       // кольцевой журнал для страницы
+String webLog[40]; int webLogIdx = 0;       // кольцевой журнал для страницы
 
 void webLogAdd(const String& s) {
   uint32_t sec = millis() / 1000;
   webLog[webLogIdx] = String(sec / 60) + "м " + String(sec % 60) + "с  " + s;
-  webLogIdx = (webLogIdx + 1) % 20;
+  webLogIdx = (webLogIdx + 1) % 40;
 }
 
 // ---------- Клапаны отбора (нормально закрытые) ----------
 // НЗ-клапан: обесточен = закрыт (безопасно при аварии/перезагрузке).
-// Отбор регулируется времязадающим дозированием: внутри периода SEL_PERIOD_S
-// клапан открыт долю, пропорциональную заданной скорости (мл/ч).
-// phase: SEL_OFF / SEL_HEADS (узел №1, царга пастеризации) / SEL_BODY (узел №2, основная царга)
+// Отбор регулируется времязадающим дозированием: внутри периода клапан
+// открыт долю времени = скорость / пропускная способность клапана.
+// Узел №1 — головы (в ректификации — «основные», в теле — «пастеризация»
+// при включённом режиме пастеризации), узел №2 — тело.
 enum SelPhase { SEL_OFF, SEL_HEADS, SEL_BODY };
 SelPhase selPhase = SEL_OFF;
-float headsRate = HEADS_RATE_DEFAULT;   // мл/ч
-float bodyRate  = BODY_RATE_DEFAULT;    // мл/ч
-float valveHeadsOpen = false, valveBodyOpen = false;
-uint32_t selVolumeHeadMl = 0, selVolumeBodyMl = 0;   // накопленный объём
+
+// --- настройки дозирования (меняются из веб-морды, хранятся в NVS) ---
+float selPeriod = SEL_PERIOD_S;         // период дозирования, с
+float headsRate  = HEADS_RATE_DEFAULT;  // мл/ч, основные головы
+float pastRate   = PAST_RATE_DEFAULT;   // мл/ч, головы в пастеризации
+float bodyRate   = BODY_RATE_DEFAULT;   // мл/ч, тело
+bool  pastOn     = false;               // «Отбор голов в пастеризации» ВКЛ/ВЫКЛ
+float headsTarget = HEADS_TARGET_DEFAULT; // целевой объём голов, мл (0 = нет)
+float bodyTarget  = BODY_TARGET_DEFAULT;  // целевой объём тела, мл (0 = нет)
+
+// --- калибровки клапанов (поток при 100% открытия, мл/ч; NVS) ---
+float waterValveMax = WATER_VALVE_MAX_DEFAULT;
+float headsValveMax = HEADS_VALVE_MAX_DEFAULT;
+float bodyValveMax  = BODY_VALVE_MAX_DEFAULT;
+float flowPulsesPerL = FLOW_PULSES_PER_L;  // импульсов на литр YF-S201
+
+bool valveHeadsOpen = false, valveBodyOpen = false;
+float selVolumeHeadMl = 0;   // основные головы (фаза HEADS)
+float selVolumePastMl = 0;   // головы в пастеризации (параллельно с телом)
+float selVolumeBodyMl = 0;   // тело
+float waterLitres = 0;       // счётчик воды за процесс, л (плитка «Расход воды, л»)
+
+void processFinish();   // (определение ниже) завершение процесса с итогом в журнал
 
 void valveWrite(int pin, bool open) { digitalWrite(pin, open ? VALVE_OPEN_STATE : !VALVE_OPEN_STATE); }
 
@@ -73,35 +130,90 @@ void valvesAllClosed() {
   valveBodyOpen = false;
 }
 
+// ---------- Клапан подачи воды (НО) и термостат ----------
+// Семантика веб-морды: состояние «питание» — ВКЛ = клапан ЗАКРЫТ,
+// ВЫКЛ = клапан ОТКРЫТ; «АВТО» = термостат по максимуму из вых.1/вых.2.
+enum WMode { W_AUTO, W_MAN_OFF, W_MAN_ON };
+WMode wMode = W_AUTO;
+bool wPower = false;          // питание на катушке НО-клапана (true = клапан ЗАКРЫТ)
+float wTMax = WATER_T_MAX_DEFAULT;   // пороги термостата (NVS)
+float wTMin = WATER_T_MIN_DEFAULT;
+
+void waterValveApply(bool power) {
+  wPower = power;
+  digitalWrite(PIN_WATER_VALVE, power ? WATER_VALVE_POWER_STATE : !WATER_VALVE_POWER_STATE);
+}
+
+void waterProcess() {
+  bool power;
+  if (wMode == W_AUTO) {
+    // Термостат: контролируем максимум из Т воды вых.1/вых.2 (как в веб-морде).
+    float tW = NAN;
+    if (!isnan(tWater1) && !isnan(tWater2)) tW = tWater1 > tWater2 ? tWater1 : tWater2;
+    else if (!isnan(tWater1)) tW = tWater1;
+    else if (!isnan(tWater2)) tW = tWater2;
+    if (!isnan(tW)) {
+      if (tW >= wTMax) wPower = false;        // перегрев → питание ВЫКЛ → клапан ОТКРЫТ
+      else if (tW <= wTMin) wPower = true;    // остыло до Мин → питание ВКЛ → клапан ЗАКРЫТ
+      // между порогами клапан держит прежнее состояние (гистерезис)
+    }
+    power = wPower;
+  } else power = (wMode == W_MAN_ON);         // ручное: ВКЛ = закрыт, ВЫКЛ = открыт
+  waterValveApply(power);
+}
+
+// ---------- Дозирование отбора ----------
 void selectionDose() {
-  // Времязадающее дозирование: внутри периода SEL_PERIOD_S клапан открыт долю
-  // периода, пропорциональную заданной скорости. За полный (100%) отбор принято
-  // SEL_RATE_MAX мл/ч (калибруется в config.h под производительность узла отбора).
+  // Времязадающее дозирование: внутри периода клапан открыт долю периода,
+  // пропорциональную заданной скорости. Доля считается от пропускной
+  // способности СВОЕГО клапана (калибровки «Счетчик отбора» веб-морды):
+  // узел №1 — головыValveMax (основные головы и пастеризация), узел №2 — bodyValveMax.
   static uint32_t periodStart = 0;
   uint32_t now = millis();
-  if (periodStart == 0 || now - periodStart >= (uint32_t)(SEL_PERIOD_S * 1000))
+  if (periodStart == 0 || now - periodStart >= (uint32_t)(selPeriod * 1000))
     periodStart = now;
   uint32_t inPeriod = now - periodStart;
 
   bool headsOpen = false, bodyOpen = false;
   if (selPhase == SEL_HEADS && headsRate > 0) {
-    float duty = headsRate / SEL_RATE_MAX;                 // доля периода, 0..1
-    headsOpen = inPeriod < (uint32_t)(duty * SEL_PERIOD_S * 1000);
+    float duty = fminf(1.0f, headsRate / headsValveMax);        // доля периода, 0..1
+    headsOpen = inPeriod < (uint32_t)(duty * selPeriod * 1000);
   } else if (selPhase == SEL_BODY && bodyRate > 0) {
-    float duty = bodyRate / SEL_RATE_MAX;
-    bodyOpen = inPeriod < (uint32_t)(duty * SEL_PERIOD_S * 1000);
+    float duty = fminf(1.0f, bodyRate / bodyValveMax);
+    bodyOpen = inPeriod < (uint32_t)(duty * selPeriod * 1000);
   }
-  valveWrite(PIN_VALVE_HEADS, headsOpen);
+  // Пастеризация: в фазе тела при ВКЛ отборе узел №1 дозирует pastRate
+  // параллельно с телом (независимая доля, тот же период), без цели по объёму.
+  bool pastOpen = false;
+  if (selPhase == SEL_BODY && pastOn && pastRate > 0) {
+    float duty = fminf(1.0f, pastRate / headsValveMax);
+    pastOpen = inPeriod < (uint32_t)(duty * selPeriod * 1000);
+  }
+  valveWrite(PIN_VALVE_HEADS, headsOpen || pastOpen);   // узел №1: головы ИЛИ пастеризация
   valveWrite(PIN_VALVE_BODY, bodyOpen);
-  valveHeadsOpen = headsOpen;
+  valveHeadsOpen = headsOpen || pastOpen;
   valveBodyOpen = bodyOpen;
 
-  // Учёт отобранного объёма (расчётный, по заданной скорости при открытом клапане)
+  // Учёт отобранного объёма (расчётный: заданная скорость × время открытого состояния)
   static uint32_t lastTick = 0;
   float dt = lastTick ? (now - lastTick) / 1000.0f : 0;
   lastTick = now;
-  if (valveHeadsOpen) selVolumeHeadMl += (uint32_t)(headsRate / 3600.0f * dt);
-  if (valveBodyOpen)  selVolumeBodyMl += (uint32_t)(bodyRate / 3600.0f * dt);
+  if (headsOpen) selVolumeHeadMl += headsRate / 3600.0f * dt;
+  if (pastOpen)  selVolumePastMl += pastRate / 3600.0f * dt;
+  if (bodyOpen)  selVolumeBodyMl += bodyRate / 3600.0f * dt;
+
+  // Автопереход/автофиниш по целевым объёмам (веб-морда: «Объём голов/тела, мл»)
+  if (running && !alarm) {
+    if (selPhase == SEL_HEADS && headsTarget > 0 && selVolumeHeadMl >= headsTarget) {
+      webLogAdd("Цель голов достигнута: " + String((int)selVolumeHeadMl) + " мл → тело");
+      selPhase = SEL_BODY;
+      webLogAdd("Отбор: Тело (узел №2)");
+    }
+    if (selPhase == SEL_BODY && bodyTarget > 0 && selVolumeBodyMl >= bodyTarget) {
+      webLogAdd("Цель тела достигнута: " + String((int)selVolumeBodyMl) + " мл — процесс завершён");
+      processFinish();
+    }
+  }
   selectionRate = selPhase == SEL_HEADS ? headsRate : selPhase == SEL_BODY ? bodyRate : 0;
 }
 
@@ -112,55 +224,85 @@ void selectionStop() {
 }
 
 void selectionStart(SelPhase ph) {
-  const char* name = ph == SEL_HEADS ? "Головы (узел №1, ц. пастеризации)"
-                                     : "Тело (узел №2, над основной царгой)";
+  const char* name = ph == SEL_HEADS ? "Головы основные (узел №1)"
+                                     : "Тело (узел №2)";
   selPhase = ph;
   webLogAdd(String("Отбор: ") + name);
 }
 
-
+// ---------- РМ-2м (регулятор-стабилизатор мощности ТЭНа, АКИП-Дон) ----------
+// Дискретное управление клеммами управления: «Р» (Разгон = полная мощность)
+// и «В» (Выключение/Пауза = напряжение на нагрузку перекрыто). Общий контакт — «+».
+// Рабочую мощность РМ-2м держит сам (уставка в ячейке предустановок, стабилизация ±1 В).
 void rm2mRazgon(bool on) { digitalWrite(PIN_RM2M_RAZGON, on ? HIGH : LOW); razgonOn = on;
   webLogAdd(on ? "Разгон ВКЛ" : "Разгон ВЫКЛ"); }
 void rm2mPause(bool on)  { digitalWrite(PIN_RM2M_PAUSE, on ? HIGH : LOW); pauseOn = on;
   webLogAdd(on ? "Пауза отбора ВКЛ" : "Пауза отбора ВЫКЛ"); }
 
 void setPowerMode(bool razgon) {
-  // РМ2м: разгон = полная мощность (выход колонны на режим);
-  // пауза снята = рабочий отбор, регулируемый самим РМ2м.
+  // РМ-2м: разгон = клемма «Р» замкнута = полная мощность (выход колонны на режим);
+  // пауза снята = рабочий отбор, мощность держит сам РМ-2м.
   rm2mRazgon(razgon);
   if (razgon) rm2mPause(false);
+}
+
+// ---------- Итоги процесса (веб-морда: журнал при остановке) ----------
+uint32_t processStartMs = 0;
+float energyAtStart = 0;
+
+void processFinish() {
+  // Итог: время работы, израсходованные кВт·ч, литры воды — в журнал.
+  uint32_t sec = processStartMs ? (millis() - processStartMs) / 1000 : 0;
+  float kwh = energyKwh - energyAtStart;
+  if (kwh < 0) kwh = 0;
+  webLogAdd((rtcOk ? "[" + rtcNowStr() + "] " : "") + "Итог: " + String(sec / 3600) + "ч " +
+            String((sec % 3600) / 60) + "м, " +
+            String(kwh, 2) + " кВт·ч, вода " + String(waterLitres, 1) + " л");
+  sdLog("Итог: " + String(sec / 3600) + "ч " + String((sec % 3600) / 60) + "м, " +
+        String(kwh, 2) + " кВт·ч, вода " + String(waterLitres, 1) + " л");
+  running = false;
+  selectionStop();
 }
 
 void emergencyStop(const String& why) {
   alarm = true;
   alarmMsg = why;
-  valvesAllClosed();   // НЗ-клапаны отбора закрыть
-  rm2mPause(true);     // клемма «Пауза» — снятие мощности
+  valvesAllClosed();                    // НЗ-клапаны отбора закрыть
+  waterValveApply(false);               // НО-клапан воды: питание ВЫКЛ = ОТКРЫТ (вода охлаждает)
+  rm2mPause(true);                      // клемма «В» — снятие мощности РМ-2м
   rm2mRazgon(false);
   digitalWrite(PIN_BUZZER, HIGH);
   Serial.println("ALARM: " + why);
+  sdLog("ТРЕВОГА: " + why);
 }
 
 // ---------- Датчики ----------
 void readDs() {
   ds.requestTemperatures();
-  tCube   = ds.getTempCByIndex(IDX_CUBE);
-  tTsarga = ds.getTempCByIndex(IDX_TSARGA);
-  tTca    = ds.getTempCByIndex(IDX_TCA);
-  tWater1 = ds.getTempCByIndex(IDX_WATER_OUT1);
-  tWater2 = ds.getTempCByIndex(IDX_WATER_OUT2);
-  tSpare  = ds.getTempCByIndex(IDX_SPARE);
+  // Показания с калибровочными смещениями (веб-морда: «Смещения DS18B20, °C»)
+  tCube   = ds.getTempCByIndex(IDX_CUBE)        + dsOffset[IDX_CUBE];
+  tTsarga = ds.getTempCByIndex(IDX_TSARGA)      + dsOffset[IDX_TSARGA];
+  tSteam  = ds.getTempCByIndex(IDX_STEAM)       + dsOffset[IDX_STEAM];
+  tTca    = ds.getTempCByIndex(IDX_TCA)         + dsOffset[IDX_TCA];
+  tWater1 = ds.getTempCByIndex(IDX_WATER_OUT1)  + dsOffset[IDX_WATER_OUT1];
+  tWater2 = ds.getTempCByIndex(IDX_WATER_OUT2)  + dsOffset[IDX_WATER_OUT2];
 }
 
 void readFlow() {
   static uint32_t last = 0;
   static uint32_t lastPulses = 0;
+  static bool waterCounting = false;
   uint32_t now = millis();
   if (now - last >= 1000) {
     uint32_t p = flowPulses;
-    flowLmin = (p - lastPulses) / FLOW_PULSES_PER_L * 60.0f / ((now - last) / 1000.0f);
+    flowLmin = (p - lastPulses) / flowPulsesPerL * 60.0f / ((now - last) / 1000.0f);
     lastPulses = p;
     last = now;
+    // Счётчик литров за процесс (плитка «Расход воды, л»)
+    if (running && !alarm) {
+      if (!waterCounting) { waterLitres = 0; waterCounting = true; } // обнулить на Старт/Разгон
+      waterLitres += flowLmin / 60.0f;   // л/мин → л за секунду
+    } else waterCounting = false;
   }
 }
 
@@ -175,7 +317,7 @@ void readPzem() {
   energyKwh = pzem.energy();
 }
 
-// ---------- Контроль безопасности (как в Самоваре: воды нет -> нагрев off) ----------
+// ---------- Контроль безопасности ----------
 void checkSafety() {
   static bool waterOk = true;
   waterOk = flowLmin >= WATER_MIN_FLOW_LMIN;
@@ -195,12 +337,13 @@ void checkSafety() {
 
 // ---------- Режимы ----------
 void rect_process() {
-  // Режим Ректификация (по образцу Самовара, distiller.h):
+  // Режим Ректификация:
   // 1) выход на режим: разгон до стабилизации Т царги;
   // 2) работа «на себя» RECT_STAB_MIN_S секунд;
-  // 3) отбор голов — узел №1 на царге пастеризации (клапан НЗ, дозирование);
-  // 4) отбор тела — узел №2 над основной царгой; контроль дрейфа Т царги:
-  //    дрейф > RECT_BODY_TSARGA_BAND -> пауза отбора (клапаны закрыты, РМ2м пауза).
+  // 3) отбор голов основных — узел №1 (дозирование; автопереход к телу
+  //    по целевому объёму — см. selectionDose);
+  // 4) отбор тела — узел №2 (+ пастеризация узлом №1 при pastOn);
+  //    контроль дрейфа Т царги: выход за RECT_BODY_TSARGA_BAND -> пауза отбора.
   static bool stabilizing = true;
   static uint32_t stabStart = 0;
   static float tsargaRef = NAN;
@@ -233,82 +376,305 @@ void rect_process() {
   }
 }
 
-void nbk_process() {
-  // Режим НБК (по образцу Самовара, nbk.h): держим Т пара (IDX_SPARE) около
-  // уставки NBK_STEAM_SETPOINT, управляя РМ2м клеммами разгон/пауза (гистерезис).
-  // Тело отбирается непрерывно через узел №2 (клапан НЗ, дозирование bodyRate).
-  if (selPhase == SEL_OFF) selectionStart(SEL_BODY);
-  float tSteam = isnan(tSpare) ? tTsarga : tSpare;
-  if (!isnan(tSteam)) {
-    if (tSteam > NBK_STEAM_SETPOINT + NBK_STEAM_TOL) {
-      rm2mRazgon(false); rm2mPause(true);   // перегрев пара -> снять мощность
-    } else if (tSteam < NBK_STEAM_SETPOINT - NBK_STEAM_TOL) {
-      rm2mPause(false); rm2mRazgon(true);   // недобор -> разгон/нагрев
-    } else {
-      rm2mRazgon(false); rm2mPause(false);  // рабочий режим
-    }
-  }
-}
-
 // ---------- Дисплей ----------
 void drawLcd() {
   oled.clearDisplay();
   oled.setTextColor(SSD1306_WHITE);
   oled.setTextSize(1);
   oled.setCursor(0, 0);
-  oled.printf("%s  P=%.0fW  %.1fkWh\n", mode == MODE_RECT ? "RECT" : "NBK", powerW, energyKwh);
-  oled.printf("Kub:%5.1f Ts:%5.1f\n", tCube, tTsarga);
-  oled.printf("TCA:%5.1f W1:%5.1f\n", tTca, tWater1);
-  oled.printf("W2:%5.1f  P:%4.1fkPa\n", tWater2, pressureKpa);
-  oled.printf("Water:%4.1fl/min\n", flowLmin);
-  oled.printf("%s H%d B%d %.0fml/h\n",   // фаза отбора и состояние клапанов
+  oled.printf("RECT P=%.0fW %.2fkWh %.1fl\n",
+    powerW, energyKwh, waterLitres);
+  oled.printf("Kub:%5.1f Ts1:%5.1f\n", tCube, tTsarga);
+  oled.printf("Ts2:%5.1f TCA:%5.1f\n", tSteam, tTca);
+  oled.printf("W1:%5.1f W2:%5.1f\n", tWater1, tWater2);
+  oled.printf("P:%4.1fkPa %4.1fl/min\n", pressureKpa, flowLmin);
+  float tW = NAN;
+  if (!isnan(tWater1) && !isnan(tWater2)) tW = tWater1 > tWater2 ? tWater1 : tWater2;
+  oled.printf("WaterV:%s %.1fC\n",                       // состояние клапана воды (НО)
+    wMode == W_AUTO ? String(wPower ? "AUTO-CL" : "AUTO-OP").c_str()
+                    : (wMode == W_MAN_ON ? "MAN-CL" : "MAN-OP"), isnan(tW) ? 0.0f : tW);
+  oled.printf("%s%s H%d B%d %.0fml/h\n",                 // фаза отбора и клапаны
     selPhase == SEL_HEADS ? "HEADS" : selPhase == SEL_BODY ? "BODY" : "SEL-",
+    (selPhase == SEL_BODY && pastOn) ? "+PAST" : "",
     (int)valveHeadsOpen, (int)valveBodyOpen, selectionRate);
-  oled.printf("Vol: H=%luml B=%luml\n", selVolumeHeadMl, selVolumeBodyMl);
+  oled.printf("H=%lum P=%lum B=%luml\n",                 // объёмы: осн.головы / паст / тело
+    (unsigned long)selVolumeHeadMl, (unsigned long)selVolumePastMl, (unsigned long)selVolumeBodyMl);
   if (alarm) oled.printf("!!! %s\n", alarmMsg.c_str());
   oled.display();
 }
 
-// ---------- Setup / Loop ----------
+// ---------- Настройки: сохранение/загрузка (NVS + SD-карта) ----------
+// NVS — основное хранилище; SD-карта (/settings.cfg) — резервная копия, которая
+// переживает и перезагрузку, и сброс NVS. Формат файла — «ключ=значение» построчно.
+void sdSettingsBackup();
+
+void settingsSave() {
+  nvs.begin("cfg", false);
+  nvs.putFloat("period", selPeriod);
+  nvs.putFloat("hRate", headsRate);  nvs.putFloat("pRate", pastRate);  nvs.putFloat("bRate", bodyRate);
+  nvs.putBool("past", pastOn);
+  nvs.putFloat("hTgt", headsTarget); nvs.putFloat("bTgt", bodyTarget);
+  nvs.putFloat("wTMax", wTMax);      nvs.putFloat("wTMin", wTMin);
+  nvs.putFloat("wMax", waterValveMax); nvs.putFloat("hMax", headsValveMax); nvs.putFloat("bMax", bodyValveMax);
+  nvs.putFloat("ppl", flowPulsesPerL);
+  nvs.putBytes("dsOff", dsOffset, sizeof(dsOffset));
+  nvs.putString("ssid", wifiSsid);    // домашняя сеть — через веб-морду
+  nvs.putString("wpass", wifiPass);
+  nvs.putString("apssid", apSsid);    // собственная сеть — через вкладку «Сеть»
+  nvs.putString("appass", apPass);
+  nvs.end();
+  sdSettingsBackup();                   // копия всех калибровок и настроек на карту
+}
+
+void settingsLoad() {
+  nvs.begin("cfg", true);
+  selPeriod = nvs.getFloat("period", selPeriod);
+  headsRate = nvs.getFloat("hRate", headsRate);
+  pastRate  = nvs.getFloat("pRate", pastRate);
+  bodyRate  = nvs.getFloat("bRate", bodyRate);
+  pastOn    = nvs.getBool("past", pastOn);
+  headsTarget = nvs.getFloat("hTgt", headsTarget);
+  bodyTarget  = nvs.getFloat("bTgt", bodyTarget);
+  wTMax = nvs.getFloat("wTMax", wTMax);
+  wTMin = nvs.getFloat("wTMin", wTMin);
+  if (wTMin >= wTMax) wTMin = wTMax - 0.5f;
+  waterValveMax = nvs.getFloat("wMax", waterValveMax);
+  headsValveMax = nvs.getFloat("hMax", headsValveMax);
+  bodyValveMax  = nvs.getFloat("bMax", bodyValveMax);
+  flowPulsesPerL = nvs.getFloat("ppl", flowPulsesPerL);
+  if (nvs.getBytesLength("dsOff") == sizeof(dsOffset))
+    nvs.getBytes("dsOff", dsOffset, sizeof(dsOffset));
+  wifiSsid = nvs.getString("ssid", "");
+  wifiPass = nvs.getString("wpass", "");
+  apSsid = nvs.getString("apssid", apSsid);
+  apPass = nvs.getString("appass", apPass);
+  nvs.end();
+}
+
+// ---------- SD: копия настроек и калибровок (/settings.cfg) ----------
+void sdSettingsBackup() {
+  if (!sdOk) return;
+  File f = SD.open("/settings.cfg", FILE_WRITE);
+  if (!f) return;
+  f.printf("period=%.3f\n", selPeriod);
+  f.printf("hRate=%.1f\npRate=%.1f\nbRate=%.1f\n", headsRate, pastRate, bodyRate);
+  f.printf("past=%d\n", pastOn ? 1 : 0);
+  f.printf("hTgt=%.1f\nbTgt=%.1f\n", headsTarget, bodyTarget);
+  f.printf("wTMax=%.2f\nwTMin=%.2f\n", wTMax, wTMin);
+  f.printf("wMax=%.1f\nhMax=%.1f\nbMax=%.1f\n", waterValveMax, headsValveMax, bodyValveMax);
+  f.printf("ppl=%.1f\n", flowPulsesPerL);
+  for (int i = 0; i < 6; i++) f.printf("dsOff%d=%.3f\n", i, dsOffset[i]);
+  f.printf("ssid=%s\nwpass=%s\n", wifiSsid.c_str(), wifiPass.c_str());
+  f.printf("apssid=%s\nappass=%s\n", apSsid.c_str(), apPass.c_str());
+  f.close();
+}
+
+void sdSettingsRestore() {              // файл на карте перекрывает NVS (если есть)
+  if (!sdOk) return;
+  File f = SD.open("/settings.cfg", FILE_READ);
+  if (!f) return;                       // файла нет — остаёмся на NVS/умолчаниях
+  int restored = 0;
+  while (f.available()) {
+    String line = f.readStringUntil('\n'); line.trim();
+    int eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    String k = line.substring(0, eq), v = line.substring(eq + 1);
+    float val = v.toFloat();
+    if      (k == "period") selPeriod = val;
+    else if (k == "hRate")  headsRate = val;
+    else if (k == "pRate")  pastRate = val;
+    else if (k == "bRate")  bodyRate = val;
+    else if (k == "past")   pastOn = (v.toInt() != 0);
+    else if (k == "hTgt")   headsTarget = val;
+    else if (k == "bTgt")   bodyTarget = val;
+    else if (k == "wTMax")  wTMax = val;
+    else if (k == "wTMin")  wTMin = val;
+    else if (k == "wMax")   waterValveMax = val;
+    else if (k == "hMax")   headsValveMax = val;
+    else if (k == "bMax")   bodyValveMax = val;
+    else if (k == "ppl")    flowPulsesPerL = val;
+    else if (k == "ssid")   wifiSsid = v;
+    else if (k == "wpass")  wifiPass = v;
+    else if (k == "apssid") apSsid = v;
+    else if (k == "appass") apPass = v;
+    else if (k.startsWith("dsOff") && k.length() > 5) {
+      int i = k.substring(5).toInt();
+      if (i >= 0 && i < 6) { dsOffset[i] = val; }
+      else continue;
+    }
+    else continue;
+    restored++;
+  }
+  f.close();
+  if (wTMin >= wTMax) wTMin = wTMax - 0.5f;
+  if (restored > 0) webLogAdd("Настройки/калибровки загружены с SD-карты (" + String(restored) + ")");
+}
+
 // ---------- Веб-сервер ----------
 void handleCmd(const String& c) {
   webLogAdd("Команда: " + c);
-  if (c == "mode_rect") { mode = MODE_RECT; running = false; selectionStop(); }
-  else if (c == "mode_nbk") { mode = MODE_NBK; running = false; selectionStop(); }
-  else if (c == "razgon") { alarm = false; digitalWrite(PIN_BUZZER, LOW); setPowerMode(true); running = true; }
+  if (c == "razgon") { alarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW);
+    setPowerMode(true); running = true; processStartMs = millis(); energyAtStart = energyKwh;
+    waterLitres = 0; }
   else if (c == "pause") { rm2mPause(true); }
   else if (c == "start") { alarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW); running = true;
-    rm2mPause(false); webLogAdd("Старт процесса"); }
-  else if (c == "stop") { emergencyStop("Стоп по команде"); digitalWrite(PIN_BUZZER, LOW); running = false; }
+    rm2mPause(false); processStartMs = millis(); energyAtStart = energyKwh; waterLitres = 0;
+    webLogAdd("Старт процесса"); }
+  else if (c == "stop") { digitalWrite(PIN_BUZZER, LOW); alarm = false; alarmMsg = "";
+    processFinish(); }                    // итог (время, кВт·ч, литры) в журнал
   // --- отбор ---
-  else if (c == "sel_heads")  selectionStart(SEL_HEADS);   // узел №1 (ц. пастеризации)
-  else if (c == "sel_body")   selectionStart(SEL_BODY);    // узел №2 (над основной царгой)
+  else if (c == "sel_heads")  selectionStart(SEL_HEADS);   // узел №1 — головы основные
+  else if (c == "sel_body")   selectionStart(SEL_BODY);    // узел №2 — тело
   else if (c == "sel_stop")   selectionStop();
-  else if (c == "sel_reset")  { selVolumeHeadMl = 0; selVolumeBodyMl = 0; webLogAdd("Объёмы сброшены"); }
+  else if (c == "sel_reset")  { selVolumeHeadMl = 0; selVolumePastMl = 0; selVolumeBodyMl = 0;
+                                webLogAdd("Объёмы сброшены"); }
+  // --- пастеризация ---
+  else if (c == "past_on")  { pastOn = true;  settingsSave(); webLogAdd("Отбор голов в пастеризации: ВКЛ"); }
+  else if (c == "past_off") { pastOn = false; settingsSave(); webLogAdd("Отбор голов в пастеризации: ВЫКЛ"); }
+  // --- клапан воды: АВТО / ВКЛ (питание, закрыт) / ВЫКЛ (без питания, открыт) ---
+  else if (c == "water_auto") { wMode = W_AUTO; webLogAdd("Клапан воды: АВТО (термостат)"); }
+  else if (c == "water_on")  { wMode = W_MAN_ON;  webLogAdd("Клапан воды: ВКЛ (питание, закрыт)"); }
+  else if (c == "water_off") { wMode = W_MAN_OFF; webLogAdd("Клапан воды: ВЫКЛ (без питания, открыт)"); }
+  // --- SD-карта: копия настроек ---
+  else if (c == "cfg_backup")  { if (sdOk) { sdSettingsBackup(); webLogAdd("Настройки сохранены на SD-карту"); }
+                                 else webLogAdd("SD-карта не найдена!"); }
+  else if (c == "cfg_restore") { if (sdOk) { sdSettingsRestore(); }
+                                 else webLogAdd("SD-карта не найдена!"); }
+}
+
+// ---------- Обновление веб-морды из репозитория (GitHub → SD) ----------
+// Скачивает index.html из avtomatika-ui и пишет на SD /www/index.html.
+// Предыдущая версия сохраняется как /www/index.html.bak. Выполняется в loop()
+// по флагу uiUpdReq, чтобы не блокировать веб-сервер. Требуется домашняя сеть.
+void uiUpdateFromGithub() {
+  webLogAdd("Обновление морды с GitHub...");
+  WiFiClientSecure sec;
+  sec.setInsecure();                     // самоподписанный сертификат GitHub CDN не проверяем
+  HTTPClient http;
+  if (!http.begin(sec, UI_GITHUB_URL)) { webLogAdd("HTTP begin failed"); return; }
+  http.setTimeout(15000);
+  int code = http.GET();
+  if (code != 200 || http.getSize() <= 0) {
+    webLogAdd("GitHub HTTP " + String(code) + " — обновление не выполнено");
+    http.end(); return;
+  }
+  WiFiClient* st = http.getStreamPtr();
+  // бэкап текущей версии
+  if (SD.exists("/www/index.html")) SD.rename("/www/index.html", "/www/index.html.bak");
+  File f = SD.open("/www/index.html", FILE_WRITE);
+  if (!f) { webLogAdd("Не открыть /www/index.html на SD"); http.end(); return; }
+  uint8_t buf[1024]; size_t total = 0;
+  int n;
+  while ((n = st->readBytes(buf, sizeof(buf))) > 0) { f.write(buf, n); total += n; }
+  f.close(); http.end();
+  if (total > 1024) {                    // sanity: настоящая страница — десятки КБ
+    webLogAdd("Морда обновлена с GitHub: " + String(total) + " байт (бекап: index.html.bak)");
+    sdLog("UI обновлён с GitHub, " + String(total) + " байт");
+  } else {
+    webLogAdd("Файл подозрительно мал (" + String(total) + " Б) — откат");
+    SD.remove("/www/index.html");
+    if (SD.exists("/www/index.html.bak")) SD.rename("/www/index.html.bak", "/www/index.html");
+  }
 }
 
 void webSetup() {
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  Serial.print("Wi-Fi");
-  for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) { delay(500); Serial.print('.'); }
-  Serial.println();
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.print("Веб-интерфейс: http://"); Serial.println(WiFi.localIP());
-    webLogAdd("IP: " + WiFi.localIP().toString());
-  } else webLogAdd("Wi-Fi не подключен!");
+  // ---------- Запрос обновления морды с GitHub (POST /api/ui_update) ----------
+  // Само скачивание выполняется в loop() по флагу — веб-сервер не блокируется.
+  server.on("/api/ui_update", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (sdOk && staConnected) { uiUpdReq = true; r->send(200, "text/plain", "started"); }
+    else r->send(400, "text/plain", sdOk ? "нужна домашняя сеть" : "SD-карта не найдена");
+  });
+  // ---------- Точка доступа: поднимается ВСЕГДА ----------
+  // Автоматика сама раздаёт сеть «Avtomatika-RC»: подключаешься к ней
+  // с телефона/ноутбука и открываешь http://192.168.4.1
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(apSsid.c_str(), apPass.c_str());
+  Serial.print("AP \""); Serial.print(apSsid); Serial.print("\" поднят, IP: ");
+  Serial.println(WiFi.softAPIP());
+  webLogAdd(String("Сеть AP: ") + apSsid + ", http://" + WiFi.softAPIP().toString());
 
+  // ---------- Домашняя сеть (STA): подключение для удалённого управления ----------
+  // Учётные данные задаются во вкладке «Сеть» веб-морды, хранятся в NVS и на SD.
+  staConnected = false;
+  if (wifiSsid.length()) {
+    Serial.print("STA: подключение к \""); Serial.print(wifiSsid); Serial.print("\" ");
+    WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+    for (int i = 0; i < WIFI_STA_TIMEOUT_S * 2 && WiFi.status() != WL_CONNECTED; i++) {
+      delay(500); Serial.print('.');
+    }
+    Serial.println();
+    staConnected = (WiFi.status() == WL_CONNECTED);
+    if (staConnected) {
+      Serial.print("Веб-интерфейс в домашней сети: http://"); Serial.println(WiFi.localIP());
+      webLogAdd("Домашняя сеть \"" + wifiSsid + "\": http://" + WiFi.localIP().toString());
+    } else {
+      WiFi.disconnect();               // не мешаем AP
+      webLogAdd("Домашняя сеть \"" + wifiSsid + "\": не подключилась (работает AP)");
+    }
+  } else {
+    webLogAdd("Домашняя сеть не задана — доступ через AP \"" + apSsid + "\"");
+  }
+
+  // ---------- mDNS: http://avtomatika.local в домашней сети ----------
+  if (staConnected && MDNS.begin(MDNS_NAME)) MDNS.addService("http", "tcp", WEB_PORT);
+
+  // Главная страница: если на карте есть /www/index.html — отдаём её
+  // (веб-морда хранится на SD и обновляется простым копированием файла);
+  // иначе — встроенную прошивку WEB_PAGE (fallback).
   server.on("/", HTTP_GET, [](AsyncWebServerRequest* r) {
-    r->send_P(200, "text/html", WEB_PAGE);
+    if (sdOk && SD.exists("/www/index.html")) r->send(SD, "/www/index.html", "text/html");
+    else r->send_P(200, "text/html", WEB_PAGE);
+  });
+
+  // Сеть из веб-морды (вкладка «Сеть»): POST /api/wifi + перезагрузка.
+  // ssid/pass — домашняя сеть; apssid/appass — собственная сеть автоматики (пароль от 8 символов).
+  server.on("/api/wifi", HTTP_POST, [](AsyncWebServerRequest* r) {
+    bool upd = false;
+    if (r->hasParam("ssid", true)) {                       // домашняя сеть (ssid обязателен)
+      if (!r->getParam("ssid", true)->value().length()) { r->send(400, "text/plain", "ssid required"); return; }
+      wifiSsid = r->getParam("ssid", true)->value();
+      wifiPass = r->hasParam("pass", true) ? r->getParam("pass", true)->value() : "";
+      upd = true;
+    }
+    if (r->hasParam("apssid", true)) {                     // собственная сеть (пароль от 8 символов)
+      String s = r->getParam("apssid", true)->value();
+      String p = r->hasParam("appass", true) ? r->getParam("appass", true)->value() : "";
+      if (!s.length() || (p.length() && p.length() < 8)) { r->send(400, "text/plain", "AP: ssid и пароль от 8 символов"); return; }
+      apSsid = s; apPass = p;
+      upd = true;
+    }
+    if (upd) {
+      settingsSave();                  // NVS + копия на SD (/settings.cfg)
+      webLogAdd("Сеть сохранена: AP \"" + apSsid + "\"" +
+                (wifiSsid.length() ? ", дом. сеть \"" + wifiSsid + "\"" : "") + ", перезагрузка...");
+      r->send(200, "text/plain", "ok");
+      delay(500);
+      ESP.restart();                   // Wi-Fi применяется при перезапуске
+    } else r->send(400, "text/plain", "nothing to save");
   });
   server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest* r) {
     String s = "{\"cube\":" + String(tCube, 1) + ",\"tsarga\":" + String(tTsarga, 2) +
-      ",\"tca\":" + String(tTca, 1) + ",\"spare\":" + String(tSpare, 1) +
+      ",\"steam\":" + String(tSteam, 2) +
+      ",\"tca\":" + String(tTca, 1) +
       ",\"water1\":" + String(tWater1, 1) + ",\"water2\":" + String(tWater2, 1) +
       ",\"flow\":" + String(flowLmin, 2) + ",\"press\":" + String(pressureKpa, 1) +
       ",\"power\":" + String(powerW, 0) + ",\"energy\":" + String(energyKwh, 2) +
+      ",\"volW\":" + String(waterLitres, 1) +
       ",\"sel\":" + String(selectionRate, 0) +
-      ",\"mode\":\"" + String(mode == MODE_RECT ? "RECT" : "NBK") + "\"" +
+      ",\"time\":\"" + rtcNowStr() + "\"" +
+      // Wi-Fi: режим и адрес веб-морды
+      ",\"wifi\":\"" + String(staConnected ? "ap+sta" : "ap") + "\"" +
+      ",\"ip\":\"" + String(staConnected ? WiFi.localIP().toString()
+                                         : WiFi.softAPIP().toString()) + "\"" +
+      ",\"ap\":\"" + apSsid + "\"" +
+      ",\"apIp\":\"" + WiFi.softAPIP().toString() + "\"" +
+      ",\"apSsid\":\"" + apSsid + "\"" +
+      ",\"apPass\":\"" + apPass + "\"" +
+      ",\"staSsid\":\"" + wifiSsid + "\"" +
+      ",\"staPass\":\"" + wifiPass + "\"" +
+      ",\"rssi\":" + String(staConnected ? WiFi.RSSI() : 0) +
+      ",\"sd\":" + String(sdOk ? "true" : "false") +
+      ",\"ui\":\"" + String(sdOk && SD.exists("/www/index.html") ? "sd" : "flash") + "\"" +
       ",\"razgon\":" + String(razgonOn ? "true" : "false") +
       ",\"pause\":" + String(pauseOn ? "true" : "false") +
       ",\"running\":" + String(running ? "true" : "false") +
@@ -316,12 +682,30 @@ void webSetup() {
       ",\"selPhase\":\"" + String(selPhase == SEL_HEADS ? "HEADS" : selPhase == SEL_BODY ? "BODY" : "OFF") + "\"" +
       ",\"vHeads\":" + String(valveHeadsOpen ? "true" : "false") +
       ",\"vBody\":" + String(valveBodyOpen ? "true" : "false") +
-      ",\"headsRate\":" + String(headsRate, 0) + ",\"bodyRate\":" + String(bodyRate, 0) +
-      ",\"volHead\":" + String(selVolumeHeadMl) + ",\"volBody\":" + String(selVolumeBodyMl) +
-      ",\"alarmMsg\":\"" + alarmMsg + "\",\"log\":[";
-    for (int i = 0; i < 20; i++) {
-      const String& line = webLog[(webLogIdx + i) % 20];
-      if (line.length()) s += "\"" + line + "\"" + (i < 19 ? "," : "");
+      // дозирование (веб-морда: «Настройки дозирования»)
+      ",\"period\":" + String(selPeriod, 0) +
+      ",\"hRate\":" + String(headsRate, 0) + ",\"pRate\":" + String(pastRate, 0) +
+      ",\"bRate\":" + String(bodyRate, 0) +
+      ",\"past\":" + String(pastOn ? "true" : "false") +
+      ",\"hTarget\":" + String(headsTarget, 0) + ",\"bTarget\":" + String(bodyTarget, 0) +
+      ",\"volHead\":" + String((unsigned long)selVolumeHeadMl) +
+      ",\"volPast\":" + String((unsigned long)selVolumePastMl) +
+      ",\"volBody\":" + String((unsigned long)selVolumeBodyMl) +
+      // клапан воды (НО) и термостат
+      ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
+      ",\"wPower\":" + String(wPower ? "true" : "false") +
+      ",\"wTMax\":" + String(wTMax, 1) + ",\"wTMin\":" + String(wTMin, 1) +
+      // калибровки (веб-морда: «Счетчик расхода воды», «Счетчик отбора»)
+      ",\"ppl\":" + String(flowPulsesPerL, 0) +
+      ",\"wMax\":" + String(waterValveMax, 0) +
+      ",\"hMax\":" + String(headsValveMax, 0) + ",\"bMax\":" + String(bodyValveMax, 0) +
+      ",\"alarmMsg\":\"" + alarmMsg + "\",\"dsOff\":[" +
+      String(dsOffset[0],1)+","+String(dsOffset[1],1)+","+String(dsOffset[2],1)+","+
+      String(dsOffset[3],1)+","+String(dsOffset[4],1)+","+String(dsOffset[5],1)+"]" +
+      ",\"log\":[";
+    for (int i = 0; i < 40; i++) {
+      const String& line = webLog[(webLogIdx + i) % 40];
+      if (line.length()) s += "\"" + line + "\"" + (i < 39 ? "," : "");
     }
     s += "]}";
     r->send(200, "application/json", s);
@@ -330,16 +714,43 @@ void webSetup() {
     if (r->hasParam("c")) handleCmd(r->getParam("c")->value());
     r->send(200, "text/plain", "ok");
   });
+  // Настройки (веб-морда: кнопки «Сохранить»). Любой параметр — отдельно:
+  // /api/set?period=10&heads=250&hpRate=50&body=2500&hTarget=60&bTarget=5000
+  //           &past=1&wTMax=26&wTMin=24&ppl=450&wMax=6000&hMax=6000&bMax=6000
   server.on("/api/set", HTTP_POST, [](AsyncWebServerRequest* r) {
-    // Установка скоростей отбора, мл/ч: /api/set?heads=250&body=2500
-    if (r->hasParam("heads")) {
-      float v = r->getParam("heads")->value().toFloat();
-      if (v >= 0 && v <= SEL_RATE_MAX) { headsRate = v; webLogAdd("Скорость голов: " + String(v, 0) + " мл/ч"); }
+    auto getF = [&](const char* k, float& v, float lo, float hi) {
+      if (r->hasParam(k)) {
+        float x = r->getParam(k)->value().toFloat();
+        if (x >= lo && x <= hi) { v = x; webLogAdd(String(k) + " = " + String(x, 1)); }
+      }
+    };
+    getF("period",  selPeriod,   2, 60);
+    getF("heads",   headsRate,   0, SEL_RATE_MAX);
+    getF("hpRate",  pastRate,    0, SEL_RATE_MAX);
+    getF("body",    bodyRate,    0, SEL_RATE_MAX);
+    getF("hTarget", headsTarget, 0, 100000);
+    getF("bTarget", bodyTarget,  0, 1000000);
+    getF("wTMax",   wTMax,       0, 100);
+    getF("wTMin",   wTMin,       0, 100);
+    if (wTMin >= wTMax) wTMin = wTMax - 0.5f;
+    getF("ppl",  flowPulsesPerL, 1, 10000);
+    getF("wMax", waterValveMax,  100, SEL_RATE_MAX);
+    getF("hMax", headsValveMax,  100, SEL_RATE_MAX);
+    getF("bMax", bodyValveMax,   100, SEL_RATE_MAX);
+    if (r->hasParam("past")) pastOn = r->getParam("past")->value() == "1";
+    settingsSave();
+    r->send(200, "text/plain", "ok");
+  });
+  // Смещения DS18B20: /api/set_ds?o0=..&o5=.. (веб-морда: «Смещения DS18B20, °C»)
+  server.on("/api/set_ds", HTTP_POST, [](AsyncWebServerRequest* r) {
+    for (int i = 0; i < 6; i++) {
+      String k = "o" + String(i);
+      if (r->hasParam(k)) {
+        float x = r->getParam(k)->value().toFloat();
+        if (x >= -5 && x <= 5) dsOffset[i] = x;
+      }
     }
-    if (r->hasParam("body")) {
-      float v = r->getParam("body")->value().toFloat();
-      if (v >= 0 && v <= SEL_RATE_MAX) { bodyRate = v; webLogAdd("Скорость тела: " + String(v, 0) + " мл/ч"); }
-    }
+    settingsSave();
     r->send(200, "text/plain", "ok");
   });
   server.begin();
@@ -347,15 +758,28 @@ void webSetup() {
 
 void setup() {
   Serial.begin(115200);
+  nvs.begin("cfg", true); nvs.end();    // инициализация NVS до чтения настроек
+  settingsLoad();
   pinMode(PIN_RM2M_RAZGON, OUTPUT); digitalWrite(PIN_RM2M_RAZGON, LOW);
   pinMode(PIN_RM2M_PAUSE, OUTPUT);  digitalWrite(PIN_RM2M_PAUSE, LOW);
   pinMode(PIN_VALVE_HEADS, OUTPUT); pinMode(PIN_VALVE_BODY, OUTPUT);
-  valvesAllClosed();                // НЗ-клапаны отбора: закрыты при старте
+  valvesAllClosed();                    // НЗ-клапаны отбора: закрыты при старте
+  pinMode(PIN_WATER_VALVE, OUTPUT);
+  waterValveApply(false);               // НО-клапан воды: без питания = ОТКРЫТ (вода идёт)
   pinMode(PIN_BUZZER, OUTPUT);      digitalWrite(PIN_BUZZER, LOW);
   pinMode(PIN_BTN, INPUT_PULLUP);
 
   Wire.begin(OLED_SDA, OLED_SCL);
   oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  rtcOk = rtc.begin();                 // DS3231 (0x68); AT24C32 (0x50) — резерв под журнал
+  if (rtcOk && rtc.lostPower()) rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
+
+  SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
+  sdOk = SD.begin(SD_CS);              // MicroSD: журнал /journal.csv, настройки /settings.cfg, UI /www/
+  if (sdOk) {
+    sdSettingsRestore();               // файл на карте перекрывает NVS (резерв настроек)
+    sdLog("Старт системы");
+  }
 
   ds.begin();
   ds.setResolution(11);
@@ -370,18 +794,19 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
+  if (uiUpdReq) { uiUpdReq = false; uiUpdateFromGithub(); }   // морда с GitHub → SD
   if (now - lastDs >= 800)   { lastDs = now; readDs(); }
   readFlow();
   if (now - lastPzem >= 1000) { lastPzem = now; readPzem(); }
   readPressure();
   checkSafety();
-  selectionDose();  // дозирование отбора через НЗ-клапаны (узел №1/№2)
+  waterProcess();    // клапан воды: термостат АВТО / ручные ВКЛ-закрыт / ВЫКЛ-открыт
+  selectionDose();   // дозирование отбора: головы/пастеризация/тело + цели объёма
   if (!alarm && running) {
-    if (mode == MODE_RECT) rect_process(); else nbk_process();
+    rect_process();
   }
-  if (digitalRead(PIN_BTN) == LOW) {  // короткое нажатие: смена режима
-    mode = (mode == MODE_RECT) ? MODE_NBK : MODE_RECT;
-    selectionStop();
+  if (digitalRead(PIN_BTN) == LOW) {  // короткое нажатие: пауза отбора
+    rm2mPause(!pauseOn);
     delay(300);
   }
   if (now - lastLcd >= 500) { lastLcd = now; drawLcd(); }

@@ -1,7 +1,11 @@
 #pragma once
 // =====================================================================
 // Веб-интерфейс автоматики «тест» — одна страница, инлайн CSS/JS.
-// Отдаётся по корню "/". Данные — GET /api/status, команды — POST /api/cmd.
+// Дизайн и структура повторяют веб-морду avtomatika-ui:
+// вкладки «Процесс» / «Отбор и клапаны» / «Калибровка» / «Журнал».
+// Данные: GET /api/status (JSON). Команды: POST /api/cmd?c=<cmd>.
+// Настройки: POST /api/set?... и POST /api/set_ds?o0=..&o5=..
+// Сеть: вкладка «Сеть» — точка доступа + домашний Wi-Fi (POST /api/wifi).
 // =====================================================================
 
 static const char WEB_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html>
@@ -13,114 +17,334 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html>
 *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif}
 body{background:var(--bg);color:var(--fg);padding:12px;max-width:960px;margin:0 auto}
 h1{font-size:1.2rem;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+nav{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+nav button{background:var(--card);color:var(--fg);border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:.95rem}
+nav button.act{background:var(--acc);color:#111;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:14px}
 .card{background:var(--card);border-radius:10px;padding:10px 12px}
-.card .v{font-size:1.5rem;font-weight:700;color:var(--acc)}
-.card .l{font-size:.75rem;opacity:.7}
-.card.warn .v{color:var(--warn)}
-.panel{background:var(--card);border-radius:10px;padding:12px;margin-bottom:14px}
-.panel h2{font-size:.95rem;margin-bottom:8px}
-.row{display:flex;flex-wrap:wrap;gap:8px}
-button{background:#263041;color:var(--fg);border:1px solid #3a4a61;border-radius:8px;
-padding:10px 16px;font-size:.9rem;cursor:pointer}
-button.on{background:var(--ok);color:#06220a;border-color:var(--ok)}
-button.stop{background:var(--warn);color:#fff;border-color:var(--warn)}
-button:hover{filter:brightness(1.15)}
-#status{font-size:.85rem;opacity:.8;min-height:1.2em}
-#alarm{color:var(--warn);font-weight:700}
-table{width:100%;border-collapse:collapse;font-size:.85rem}
-td{padding:3px 6px;border-bottom:1px solid #2a3442}
-td:last-child{text-align:right}
-.log{font-size:.75rem;opacity:.75;white-space:pre-wrap;max-height:120px;overflow-y:auto}
-@media(max-width:480px){.card .v{font-size:1.2rem}}
+.card .v{font-size:1.4rem;font-weight:700;color:var(--acc)}
+.card .l{font-size:.72rem;opacity:.7}
+.panel{background:var(--card);border-radius:10px;padding:12px;margin-bottom:12px}
+.panel h2{font-size:1rem;margin-bottom:8px;color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+label{font-size:.9rem;display:inline-flex;gap:6px;align-items:center}
+input[type=number]{width:80px;background:#0f141b;color:var(--fg);border:1px solid #2a3340;border-radius:6px;padding:5px 6px}
+button.cmd{background:#2a3543;color:var(--fg);border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:.9rem}
+button.cmd.go{background:var(--ok);color:#111}
+button.cmd.stop{background:var(--warn);color:#111}
+.seg{display:inline-flex;border:1px solid #2a3340;border-radius:8px;overflow:hidden}
+.seg button{background:transparent;color:var(--fg);border:0;padding:7px 14px;cursor:pointer;font-size:.85rem}
+.seg button[aria-checked=true]{color:#111;font-weight:700}
+.seg button[data-w=auto][aria-checked=true]{background:var(--acc)}
+.seg button[data-w=on][aria-checked=true]{background:var(--warn)}
+.seg button[data-w=off][aria-checked=true]{background:var(--ok)}
+.seg button[data-p="1"][aria-checked=true]{background:var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #2a3340}
+.badge{padding:3px 10px;border-radius:12px;font-size:.8rem;font-weight:700;background:var(--warn);color:#111}
+#logBox{font-family:monospace;font-size:.78rem;white-space:pre-wrap;max-height:280px;overflow-y:auto;background:#0f141b;border-radius:8px;padding:8px}
+.note{font-size:.75rem;opacity:.7;margin-top:6px}
+@media(max-width:640px){.grid{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}.card .v{font-size:1.15rem}}
 </style></head><body>
-<h1>Автоматика <span id="mode">—</span></h1>
-<div class="grid">
- <div class="card"><div class="v" id="tCube">—</div><div class="l">Куб, °C</div></div>
- <div class="card"><div class="v" id="tTsarga">—</div><div class="l">Царга, °C</div></div>
- <div class="card"><div class="v" id="tTca">—</div><div class="l">ТСА, °C</div></div>
- <div class="card"><div class="v" id="tSteam">—</div><div class="l">Пар/резерв, °C</div></div>
- <div class="card" id="w1c"><div class="v" id="tW1">—</div><div class="l">Вода вых.1, °C</div></div>
- <div class="card" id="w2c"><div class="v" id="tW2">—</div><div class="l">Вода вых.2, °C</div></div>
- <div class="card"><div class="v" id="flow">—</div><div class="l">Вода, л/мин</div></div>
- <div class="card"><div class="v" id="press">—</div><div class="l">Куб, кПа</div></div>
- <div class="card"><div class="v" id="power">—</div><div class="l">Мощность, Вт</div></div>
- <div class="card"><div class="v" id="energy">—</div><div class="l">Электр., кВт·ч</div></div>
- <div class="card"><div class="v" id="sel">—</div><div class="l">Отбор, мл/ч</div></div>
-</div>
-<div class="panel"><h2>Управление</h2>
- <div class="row">
-  <button id="bRect">Ректификация</button>
-  <button id="bNbk">НБК</button>
-  <button id="bRazgon">Разгон</button>
-  <button id="bPause">Пауза отбора</button>
-  <button id="bStart">Старт</button>
-  <button class="stop" id="bStop">Аварийный стоп</button>
+<h1>Автоматика — контроль <span id="wifiInd" style="font-size:.8rem;font-weight:400;opacity:.8"></span> <span id="clk" style="font-size:.85rem;font-weight:400;opacity:.7"></span> <span id="sdInd" style="font-size:.75rem;font-weight:400;opacity:.7"></span> <span id="alarmBadge" class="badge" style="display:none">АВАРИЯ</span></h1>
+<nav id="tabs">
+ <button data-t="ov" class="act">Процесс</button>
+ <button data-t="valves">Отбор и клапаны</button>
+ <button data-t="cal">Калибровка</button>
+ <button data-t="net">Сеть</button>
+ <button data-t="log">Журнал</button>
+</nav>
+
+<!-- ===== ПРОЦЕСС ===== -->
+<section id="t-ov">
+ <div class="grid">
+  <div class="card"><div class="v" id="vCube">—</div><div class="l">Куб, °C</div></div>
+  <div class="card"><div class="v" id="vTs1">—</div><div class="l">Царга 1 (верх), °C</div></div>
+  <div class="card"><div class="v" id="vTs2">—</div><div class="l">Царга 2 (низ), °C</div></div>
+  <div class="card"><div class="v" id="vTca">—</div><div class="l">ТСА, °C</div></div>
+  <div class="card"><div class="v" id="vW1">—</div><div class="l">Вода вых.1, °C</div></div>
+  <div class="card"><div class="v" id="vW2">—</div><div class="l">Вода вых.2, °C</div></div>
+  <div class="card"><div class="v" id="vP">—</div><div class="l">Куб, кПа</div></div>
+  <div class="card"><div class="v" id="vPow">—</div><div class="l">Электр., Вт</div></div>
+  <div class="card"><div class="v" id="vEn">—</div><div class="l">Электр., кВт·ч</div></div>
+  <div class="card"><div class="v" id="vWL">—</div><div class="l">Расход воды, л</div></div>
+  <div class="card"><div class="v" id="vFlow">—</div><div class="l">Вода, л/мин</div></div>
  </div>
- <p id="status"></p><p id="alarm"></p>
-</div>
-<div class="panel"><h2>Отбор</h2>
- <div class="row" style="margin-bottom:8px">
-  <button id="bHeads">Головы — узел №1</button>
-  <button id="bBody">Тело — узел №2</button>
-  <button id="bSelStop">Стоп отбора</button>
-  <button id="bVolReset">Сброс объёмов</button>
+ <div class="panel"><h2>Этапы</h2>
+  <div class="row">
+   <button class="cmd" id="qRaz">Разгон</button>
+   <button class="cmd" id="qPause">Пауза отбора</button>
+   <button class="cmd go" id="qStart">Старт</button>
+   <button class="cmd stop" id="qStop">Стоп</button>
+  </div>
+  <div class="row" style="margin-top:8px"><span>Режим отбора: <b id="selPh">—</b></span>
+   <span>Разгон: <b id="stRaz">—</b></span><span>Пауза: <b id="stPau">—</b></span></div>
  </div>
- <table><tr><td>Клапан узла №1 (ц. пастеризации)</td><td id="sVH">—</td></tr>
- <tr><td>Клапан узла №2 (над основной царгой)</td><td id="sVB">—</td></tr>
- <tr><td>Отобрано голов, мл</td><td id="sVolH">—</td></tr>
- <tr><td>Отобрано тела, мл</td><td id="sVolB">—</td></tr></table>
- <div class="row" style="margin-top:8px">
-  <label>Головы, мл/ч <input id="iHeads" type="number" min="0" max="6000" style="width:90px"></label>
-  <label>Тело, мл/ч <input id="iBody" type="number" min="0" max="6000" style="width:90px"></label>
-  <button id="bRates">Сохранить скорости</button>
+ <div class="panel"><h2>Отбор (мл/ч)</h2>
+  <table>
+   <tr><th>Узел</th><th>Скорость</th><th>Клапан</th><th>Отобрано</th></tr>
+   <tr><td>№1 головы основные</td><td id="rhRate">—</td><td id="rhValve">—</td><td id="rhVol">—</td></tr>
+   <tr><td>№1 головы (ц. пастеризации)</td><td id="rpRate">—</td><td id="rpValve">—</td><td id="rpVol">—</td></tr>
+   <tr><td>№2 тело</td><td id="rbRate">—</td><td id="rbValve">—</td><td id="rbVol">—</td></tr>
+  </table>
  </div>
-</div>
-<div class="panel"><h2>Уставки РМ2м / режимов</h2>
- <table><tr><td>Разгон (GPIO1)</td><td id="sRaz">—</td></tr>
- <tr><td>Пауза (GPIO2)</td><td id="sPau">—</td></tr>
- <tr><td>Стабилизация, с (уставка)</td><td id="sStab">—</td></tr>
- <tr><td>Дрейф Т царги, °C (допуск)</td><td id="sBand">—</td></tr></table>
-</div>
-<div class="panel"><h2>Журнал</h2><div class="log" id="log"></div></div>
+</section>
+
+<!-- ===== ОТБОР И КЛАПАНЫ ===== -->
+<section id="t-valves" hidden>
+ <div class="panel"><h2>Клапаны отбора (нормально закрытые)</h2>
+  <table>
+   <tr><th>Клапан</th><th>Пин</th><th>Состояние</th><th>Доза</th></tr>
+   <tr><td>Узел №1 — головы</td><td>GPIO10</td><td id="cl1">—</td><td id="cd1">—</td></tr>
+   <tr><td>Узел №2 — тело</td><td>GPIO11</td><td id="cl2">—</td><td id="cd2">—</td></tr>
+  </table>
+ </div>
+ <div class="panel"><h2>Настройки дозирования</h2>
+  <div class="row">
+   <label>Период, с <input id="dPer" type="number" min="2" max="60" style="width:60px"></label>
+   <label>Скорость голов, мл/ч <input id="dH" type="number" style="width:80px"></label>
+   <label>Объём голов, мл <input id="dVH" type="number" min="0" style="width:75px"></label>
+   <label>Скорость голов в пастеризации, мл/ч <input id="dHP" type="number" min="0" style="width:70px"></label>
+   <label>Отбор голов в пастеризации
+    <span class="seg" id="pasSeg" role="radiogroup">
+     <button data-p="1">ВКЛ</button><button data-p="0">ВЫКЛ</button></span></label>
+   <label>Скорость тела, мл/ч <input id="dB" type="number" style="width:80px"></label>
+   <label>Объём тела, мл <input id="dVB" type="number" min="0" style="width:80px"></label>
+   <button class="cmd" id="dSave">Сохранить</button>
+  </div>
+  <p class="note">Доля открытия = скорость ÷ поток при 100% («Счетчик расхода воды» и «Счетчик отбора» на вкладке «Калибровка»). При достижении целевого объёма голов — автопереход к телу; тела — завершение процесса с итогом в журнале.</p>
+ </div>
+ <div class="panel"><h2>Старт-стоп (отбор тела)</h2>
+  <div class="note">Старт-стоп тела выполняется автоматикой Ректификации: контроль дрейфа Т царги (band 0.3 °C ставит паузу отбора). Параметры задаются в config.h.</div>
+ </div>
+ <div class="panel"><h2>Вода</h2>
+  <div class="row">
+   <span>Клапан воды (НО):</span>
+   <span class="seg" id="waterSeg" role="radiogroup">
+    <button data-w="auto">АВТО</button><button data-w="off">ВЫКЛ</button><button data-w="on">ВКЛ</button></span>
+   <span id="waterHint" style="font-size:.8rem;opacity:.7"></span>
+  </div>
+  <div class="row" style="margin-top:8px">
+   <label>Макс, °C <input id="wTMax" type="number" step="0.1" style="width:70px"></label>
+   <label>Мин, °C <input id="wTMin" type="number" step="0.1" style="width:70px"></label>
+   <button class="cmd" id="wTCtlSave">Сохранить</button>
+   <span style="font-size:.85rem;opacity:.7">Текущая: <b id="wCtlT">—</b> °C (макс. из вых.1 и вых.2), клапан: <b id="wCtlState">—</b></span>
+  </div>
+  <p class="note">НО-клапан: питание ВКЛ = закрыт, ВЫКЛ = открыт. АВТО: при T ≥ Макс питание выключается — клапан открывается (вода охлаждает); при T ≤ Мин — включается, закрывается. Между порогами — гистерезис. При аварии питание снимается — клапан открыт.</p>
+ </div>
+</section>
+
+<!-- ===== КАЛИБРОВКА ===== -->
+<section id="t-cal" hidden>
+ <div class="panel"><h2>Смещения DS18B20, °C</h2>
+  <div class="row" id="calDs"></div>
+  <button class="cmd" id="calDsSave" style="margin-top:8px">Сохранить</button>
+  <p class="note">Сравни с эталонным термометром и введи поправку (−5…+5).</p>
+ </div>
+ <div class="panel"><h2>Счетчик расхода воды</h2>
+  <div class="row"><label>Импульсов на литр (YF-S201) <input id="calFlow" type="number" style="width:80px"></label>
+  <span style="font-size:.85rem;opacity:.7">Текущий расчётный расход: <b id="calFlowV">—</b> л/мин</span></div>
+  <div class="row" style="margin-top:8px">
+   <label>Поток клапана 100%, мл/ч <input id="dMax" type="number" style="width:80px"></label>
+   <button class="cmd" id="dMaxSave">Сохранить</button>
+   <span style="font-size:.85rem;opacity:.7">Пропускная способность клапана подачи воды при 100% открытия.</span>
+  </div>
+  <p class="note">Калибровка по датчику: при полностью открытом клапане воды возьми показание «расход» (л/мин), умножь на 60 000 и введи в поле выше (2.5 л/мин → 150000 мл/ч).</p>
+ </div>
+ <div class="panel"><h2>Счетчик отбора</h2>
+  <div class="row">
+   <label>Поток клапана голов, мл/ч <input id="dHMax" type="number" style="width:80px"></label>
+   <label>Поток клапана тела, мл/ч <input id="dBMax" type="number" style="width:80px"></label>
+   <button class="cmd" id="dTOSave">Сохранить</button>
+  </div>
+  <p class="note">Пропускная способность клапанов отбора (узлы №1 и №2) при 100% открытия; используется для расчёта доли открытия в дозировании.</p>
+ </div>
+ <div class="panel"><h2>Давление в кубе</h2>
+  <div class="row"><span style="font-size:.85rem;opacity:.7">Сейчас: <b id="calPv">—</b> кПа</span></div>
+  <p class="note">Калибровка давления задаётся в config.h (PRESSURE_ZERO_V, PRESSURE_KPA_PER_V).</p>
+ </div>
+ <div class="panel"><h2>PZEM-004T (электричество)</h2>
+  <div class="row"><span style="font-size:.85rem;opacity:.7">Сейчас: <b id="calPwV">—</b> Вт / <b id="calEnV">—</b> кВт·ч</span></div>
+ </div>
+</section>
+
+<!-- ===== СЕТЬ ===== -->
+<section id="t-net" hidden>
+ <div class="panel"><h2>Состояние сети</h2>
+  <div class="row">
+   <span>Режим: <b id="netMode">—</b></span>
+   <span>IP: <b id="netIp">—</b></span>
+   <span>Сигнал: <b id="netRssi">—</b></span>
+  </div>
+  <p class="note">AP — собственная сеть автоматики (работает всегда, http://192.168.4.1);
+  AP+STA — дополнительно подключена домашняя сеть (адрес ниже, в домашней сети — http://avtomatika.local).
+  Доступ из интернета — проброс порта 80 на роутере.</p>
+ </div>
+ <div class="panel"><h2>Собственная сеть устройства (точка доступа)</h2>
+  <div class="row">
+   <label>Имя сети (SSID) <input id="apSsid" style="width:160px"></label>
+   <label>Пароль <input id="apPass" type="password" style="width:160px"></label>
+   <button class="cmd" id="apSave">Сохранить и перезагрузить</button>
+  </div>
+  <p class="note">Сеть автоматики раздаётся всегда; подключаешься к ней с телефона/ноутбука
+  и открываешь http://192.168.4.1. Пароль — от 8 символов (WPA2). Новые значения применяются
+  после перезагрузки, хранятся в памяти и копируются на SD-карту.</p>
+ </div>
+ <div class="panel"><h2>Домашняя Wi-Fi сеть (удалённое управление)</h2>
+  <div class="row">
+   <label>SSID <input id="wfSsid" style="width:160px"></label>
+   <label>Пароль <input id="wfPass" type="password" style="width:160px"></label>
+   <button class="cmd" id="wfSave">Сохранить и перезагрузить</button>
+  </div>
+  <p class="note">Сейчас: <b id="wfNow">—</b>. Домашняя сеть подключается дополнительно (не мешает
+  собственной сети автоматики). Учётные данные хранятся в памяти и копируются на SD-карту.</p>
+ </div>
+ <div class="panel"><h2>Веб-морда</h2>
+  <div class="row">
+   <button class="cmd" id="uiUpd">Обновить морду с GitHub</button>
+   <span style="font-size:.85rem;opacity:.7">Скачивает index.html из репозитория avtomatika-ui
+   на SD-карту (/www/), старая версия сохраняется как index.html.bak. Нужны домашняя сеть и SD-карта.</span>
+  </div>
+ </div>
+</section>
+
+<!-- ===== ЖУРНАЛ ===== -->
+<section id="t-log" hidden>
+ <div class="panel"><h2>Журнал</h2><div id="logBox"></div></div>
+</section>
+
 <script>
-let poll=null;
-async function st(){try{
- const r=await fetch('/api/status');const d=await r.json();
- for(const [id,k] of [['tCube','cube'],['tTsarga','tsarga'],['tTca','tca'],['tSteam','spare'],
-  ['tW1','water1'],['tW2','water2'],['flow','flow'],['press','press'],
-  ['power','power'],['energy','energy'],['sel','sel']])
-  document.getElementById(id).textContent=(d[k]==null||isNaN(d[k]))?'—':d[k];
- document.getElementById('w1c').className=d.water1>55?'card warn':'card';
- document.getElementById('w2c').className=d.water2>55?'card warn':'card';
- document.getElementById('mode').textContent=d.mode=='RECT'?'Ректификация':'НБК';
- document.getElementById('sRaz').textContent=d.razgon?'ВКЛ':'ВЫКЛ';
- document.getElementById('sPau').textContent=d.pause?'ВКЛ':'ВЫКЛ';
- document.getElementById('bRazgon').className=d.razgon?'on':'';
- document.getElementById('bPause').className=d.pause?'on':'';
- document.getElementById('bRect').className=d.mode=='RECT'?'on':'';
- document.getElementById('bNbk').className=d.mode=='NBK'?'on':'';
- document.getElementById('alarm').textContent=d.alarm?('ТРЕВОГА: '+d.alarmMsg):'';
- document.getElementById('sVH').textContent=d.vHeads?'ОТКРЫТ':'закрыт';
- document.getElementById('sVB').textContent=d.vBody?'ОТКРЫТ':'закрыт';
- document.getElementById('sVolH').textContent=d.volHead;
- document.getElementById('sVolB').textContent=d.volBody;
- document.getElementById('bHeads').className=d.selPhase=='HEADS'?'on':'';
- document.getElementById('bBody').className=d.selPhase=='BODY'?'on':'';
- if(!document.getElementById('iHeads').matches(':focus'))
-   document.getElementById('iHeads').value=d.headsRate;
- if(!document.getElementById('iBody').matches(':focus'))
-   document.getElementById('iBody').value=d.bodyRate;
- if(d.log){const el=document.getElementById('log');el.textContent=d.log.join('\n');el.scrollTop=el.scrollHeight;}
-}catch(e){document.getElementById('status').textContent='Нет связи...'}}
-async function cmd(c){await fetch('/api/cmd?c='+c,{method:'POST'});
- document.getElementById('status').textContent='Команда: '+c;st();}
-bRect.onclick=()=>cmd('mode_rect'); bNbk.onclick=()=>cmd('mode_nbk');
-bRazgon.onclick=()=>cmd('razgon'); bPause.onclick=()=>cmd('pause');
-bStart.onclick=()=>cmd('start'); bStop.onclick=()=>cmd('stop');
-bHeads.onclick=()=>cmd('sel_heads'); bBody.onclick=()=>cmd('sel_body');
-bSelStop.onclick=()=>cmd('sel_stop'); bVolReset.onclick=()=>cmd('sel_reset');
-bRates.onclick=()=>{fetch('/api/set?heads='+iHeads.value+'&body='+iBody.value,{method:'POST'})
- .then(()=>{document.getElementById('status').textContent='Скорости сохранены';st();});};
-st(); poll=setInterval(st,2000);
+"use strict";
+const $=id=>document.getElementById(id);
+const f1=x=>isFinite(x)?x.toFixed(1):"—";
+let ST={},filled=false,filled2=false,dsInit=false;
+const dsOff=[0,0,0,0,0,0];
+
+// --- вкладки ---
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
+ document.querySelectorAll("#tabs button").forEach(x=>x.classList.remove("act"));
+ b.classList.add("act");
+ ["ov","valves","cal","net","log"].forEach(t=>$("t-"+t).hidden=t!==b.dataset.t);
+});
+
+// --- смещения DS18B20 ---
+const DSN=["Куб","Царга 1","Царга 2","ТСА","Вода 1","Вода 2"];
+function drawDs(){const c=$("calDs");c.innerHTML="";
+ DSN.forEach((n,i)=>{const l=document.createElement("label");l.textContent=n+" ";
+  const inp=document.createElement("input");inp.type="number";inp.step="0.1";
+  inp.style.width="60px";inp.value=dsOff[i].toFixed(1);inp.dataset.i=i;
+  l.appendChild(inp);c.appendChild(l);});}
+drawDs();
+$("calDsSave").onclick=()=>{
+ document.querySelectorAll("#calDs input").forEach(i=>dsOff[i.dataset.i]=+i.value||0);
+ const q=dsOff.map((v,i)=>"o"+i+"="+v.toFixed(1)).join("&");
+ fetch("/api/set_ds",{method:"POST",body:new URLSearchParams(q)});};
+
+// --- команды ---
+function cmd(c){fetch("/api/cmd",{method:"POST",body:new URLSearchParams("c="+c)});}
+$("qRaz").onclick=()=>cmd("razgon");$("qPause").onclick=()=>cmd("pause");
+$("qStart").onclick=()=>cmd("start");$("qStop").onclick=()=>cmd("stop");
+document.querySelectorAll("#waterSeg button").forEach(b=>b.onclick=()=>cmd("water_"+b.dataset.w));
+document.querySelectorAll("#pasSeg button").forEach(b=>b.onclick=()=>{
+ fetch("/api/set",{method:"POST",body:new URLSearchParams("past="+(b.dataset.p=="1"?1:0))});});
+
+// --- сохранение настроек ---
+function saveSet(params){fetch("/api/set",{method:"POST",body:new URLSearchParams(params)});}
+$("dSave").onclick=()=>saveSet({period:$("dPer").value,heads:$("dH").value,hTarget:$("dVH").value,
+ hpRate:$("dHP").value,body:$("dB").value,bTarget:$("dVB").value});
+$("wTCtlSave").onclick=()=>saveSet({wTMax:$("wTMax").value,wTMin:$("wTMin").value});
+$("dMaxSave").onclick=()=>saveSet({wMax:$("dMax").value,ppl:$("calFlow").value});
+$("dTOSave").onclick=()=>saveSet({hMax:$("dHMax").value,bMax:$("dBMax").value});
+// --- Wi-Fi: вкладка «Сеть» (POST /api/wifi + перезагрузка автоматики) ---
+$("apSave").onclick=()=>{
+ const s=$("apSsid").value,p=$("apPass").value;
+ if(!s){alert("Введите имя сети автоматики");return;}
+ if(p.length&&p.length<8){alert("Пароль точки доступа — минимум 8 символов");return;}
+ fetch("/api/wifi",{method:"POST",body:new URLSearchParams({apssid:s,appass:p})})
+ .then(r=>{ if(r.ok){alert("Сеть автоматики сохранена. Автоматика перезагружается — через ~30 секунд подключитесь к новой сети.");}
+   else alert("Ошибка сохранения"); });
+};
+$("wfSave").onclick=()=>{
+ if(!$("wfSsid").value){alert("Введите SSID домашней сети");return;}
+ fetch("/api/wifi",{method:"POST",body:new URLSearchParams({ssid:$("wfSsid").value,pass:$("wfPass").value})})
+ .then(r=>{ if(r.ok){alert("Wi-Fi сохранён. Автоматика перезагружается — подключитесь к её сети через ~30 секунд.");}
+   else alert("Ошибка сохранения Wi-Fi"); });
+};
+// --- обновление морды с GitHub (POST /api/ui_update; скачивание идёт в фоне) ---
+$("uiUpd").onclick=()=>{
+ if(!confirm("Скачать свежую веб-морду из репозитория avtomatika-ui на SD-карту?"))return;
+ fetch("/api/ui_update",{method:"POST"})
+ .then(r=>r.ok?alert("Обновление запущено. Результат смотрите во вкладке «Журнал», затем обновите страницу (Ctrl+F5)."):r.text().then(t=>alert("Не удалось: "+t)));
+};
+
+// --- отрисовка статуса ---
+function fmt(t){return t>0?t.toFixed(1):"—";}
+function render(){
+ $("alarmBadge").style.display=ST.alarm?"":"none";
+ $("clk").textContent=ST.time||"";
+ $("sdInd").textContent=ST.sd?(ST.ui=="sd"?"SD·UI":"SD"):"SD ✕";
+ $("wifiInd").textContent=(ST.wifi=="ap+sta"?"Wi-Fi: ":"AP «"+(ST.ap||"Avtomatika-RC")+"»: ")+(ST.ip||"");
+ $("netMode").textContent=ST.wifi=="ap+sta"?"AP + домашняя сеть":"AP (только собственная сеть)";
+ $("netIp").textContent=ST.ip||"—";
+ $("netRssi").textContent=ST.wifi=="ap+sta"?((ST.rssi||0)+" дБм"):"—";
+ $("wfNow").textContent=ST.wifi=="ap+sta"?("подключена к домашней сети, IP "+ST.ip+", http://avtomatika.local"):("не подключена — доступ через собственную сеть автоматики");
+ $("vCube").textContent=fmt(ST.cube);$("vTs1").textContent=fmt(ST.tsarga);
+ $("vTs2").textContent=fmt(ST.steam);$("vTca").textContent=fmt(ST.tca);
+ $("vW1").textContent=fmt(ST.water1);$("vW2").textContent=fmt(ST.water2);
+ $("vP").textContent=f1(ST.press);$("vPow").textContent=Math.round(ST.power||0);
+ $("vEn").textContent=(ST.energy||0).toFixed(2);$("vWL").textContent=f1(ST.volW);
+ $("vFlow").textContent=f1(ST.flow);
+ $("stRaz").textContent=ST.razgon?"ВКЛ":"выкл";$("stPau").textContent=ST.pause?"ВКЛ":"выкл";
+ $("selPh").textContent=ST.selPhase=="HEADS"?"Головы":ST.selPhase=="BODY"?"Тело":"—";
+ // отбор: три строки (основные головы / пастеризация / тело)
+ $("rhRate").textContent=Math.round(ST.hRate||0);
+ $("rhValve").textContent=(ST.selPhase=="HEADS"&&ST.vHeads)?"ОТКРЫТ":"закрыт";
+ $("rhVol").textContent=Math.round(ST.volHead||0)+(ST.hTarget>0?" / "+Math.round(ST.hTarget)+" мл":" мл");
+ $("rpRate").textContent=ST.past?Math.round(ST.pRate||0):"—";
+ $("rpValve").textContent=(ST.past&&ST.selPhase=="BODY"&&ST.vHeads)?"ОТКРЫТ":"закрыт";
+ $("rpVol").textContent=ST.past?Math.round(ST.volPast||0)+" мл (паст.)":"—";
+ $("rbRate").textContent=Math.round(ST.bRate||0);
+ $("rbValve").textContent=(ST.selPhase=="BODY"&&ST.vBody)?"ОТКРЫТ":"закрыт";
+ $("rbVol").textContent=Math.round(ST.volBody||0)+(ST.bTarget>0?" / "+Math.round(ST.bTarget)+" мл":" мл");
+ // клапаны и дозы
+ $("cl1").textContent=ST.vHeads?"ОТКРЫТ":"закрыт";
+ const d1=ST.selPhase=="HEADS"?(ST.hRate||0)/(ST.hMax||6000):
+          (ST.past&&ST.selPhase=="BODY")?(ST.pRate||0)/(ST.hMax||6000):0;
+ $("cd1").textContent=Math.round(Math.min(1,d1)*100)+"%";
+ $("cl2").textContent=ST.vBody?"ОТКРЫТ":"закрыт";
+ const d2=ST.selPhase=="BODY"?(ST.bRate||0)/(ST.bMax||6000):0;
+ $("cd2").textContent=Math.round(Math.min(1,d2)*100)+"%";
+ // сегменты
+ document.querySelectorAll("#pasSeg button").forEach(b=>b.setAttribute("aria-checked",
+  (b.dataset.p=="1")==ST.past?"true":"false"));
+ document.querySelectorAll("#waterSeg button").forEach(b=>b.setAttribute("aria-checked",
+  b.dataset.w===ST.wMode?"true":"false"));
+ $("waterHint").textContent=ST.wMode=="auto"?"термостат":"ручное";
+ // клапан воды (НО)
+ $("wCtlT").textContent=f1(Math.max(ST.water1||0,ST.water2||0));
+ $("wCtlState").textContent=ST.wPower?"ВКЛ — клапан ЗАКРЫТ":"ВЫКЛ — клапан ОТКРЫТ";
+ $("wCtlState").style.color=ST.wPower?"var(--warn)":"var(--ok)";
+ // настройки — заполняются один раз (дальше их правит оператор)
+ if(!filled&&ST.apSsid!==undefined){
+  $("apSsid").value=ST.apSsid;$("apPass").value=ST.apPass||"";
+  $("wfSsid").value=ST.staSsid||"";$("wfPass").value=ST.staPass||"";
+  filled=true;}
+ if(!filled2&&ST.hRate!==undefined){
+  $("dPer").value=ST.period||10;$("dH").value=ST.hRate;$("dHP").value=ST.pRate||50;
+  $("dB").value=ST.bRate||2500;$("dVH").value=ST.hTarget||0;$("dVB").value=ST.bTarget||0;
+  $("calFlow").value=ST.ppl||450;$("dMax").value=ST.wMax||6000;
+  $("dHMax").value=ST.hMax||6000;$("dBMax").value=ST.bMax||6000;
+  $("wTMax").value=ST.wTMax||26;$("wTMin").value=ST.wTMin||24;
+  filled=true;}
+ // смещения DS18B20 — из NVS контроллера, один раз
+ if(!dsInit&&ST.dsOff){for(let i=0;i<6;i++)dsOff[i]=ST.dsOff[i]||0;drawDs();dsInit=true;}
+ $("calFlowV").textContent=f1(ST.flow);$("calPv").textContent=f1(ST.press);
+ $("calPwV").textContent=Math.round(ST.power||0);$("calEnV").textContent=(ST.energy||0).toFixed(2);
+ // журнал
+ $("logBox").textContent=(ST.log||[]).join("\n");
+}
+async function poll(){
+ try{const r=await fetch("/api/status");ST=await r.json();render();}catch(e){}
+}
+poll();setInterval(poll,2000);
 </script></body></html>)HTML";
