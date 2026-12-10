@@ -47,6 +47,11 @@ th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #2a3340}
 /* Режим «Облако»: на страницах (кроме «Сеть») активны только аварийный стоп и вода */
 body[data-src="cloud"] section:not(#t-net) button:not(.cloud-allow){opacity:.3;pointer-events:none}
 body[data-src="cloud"] section:not(#t-net) input:not(.cloud-allow){opacity:.4;pointer-events:none}
+
+/* Облако: на вкладке «Сеть» доступен только модуль «Источник управления» */
+body[data-src="cloud"] #t-net .panel:not(:first-of-type) button,
+body[data-src="cloud"] #t-net .panel:not(:first-of-type) input,
+body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;pointer-events:none}
 @media(max-width:640px){.grid{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}.card .v{font-size:1.15rem}}
 </style></head><body>
 <h1>Автоматика — контроль <span id="wifiInd" style="font-size:.8rem;font-weight:400;opacity:.8"></span> <span id="clk" style="font-size:.85rem;font-weight:400;opacity:.7"></span> <span id="sdInd" style="font-size:.75rem;font-weight:400;opacity:.7"></span> <span id="alarmBadge" class="badge" style="display:none">АВАРИЯ</span></h1>
