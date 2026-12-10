@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Автоматика — тестовый веб-интерфейс</title>
+<style>
+:root{--bg:#0f141a;--card:#1a212b;--fg:#e8edf4;--acc:#4fc3f7;--ok:#66bb6a;--warn:#ef5350;--brd:#2a3442}
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);padding:10px;max-width:1080px;margin:0 auto;font-size:15px}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:6px 0 10px}
+h1{font-size:1.15rem}
+.badge{background:var(--card);border:1px solid var(--brd);border-radius:8px;padding:4px 10px;font-size:.8rem}
+.badge.ok{color:var(--ok);border-color:var(--ok)} .badge.al{color:var(--warn);border-color:var(--warn)}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+nav button{background:var(--card);color:var(--fg);border:1px solid var(--brd);border-radius:8px;padding:8px 14px;cursor:pointer;font-size:.9rem}
+nav button.act{background:var(--acc);color:#04202e;border-color:var(--acc);font-weight:700}
+/* тройной переключатель (сегментированный контрол, радиогруппа) */
+.seg{display:inline-flex;border:1px solid var(--brd);border-radius:8px;overflow:hidden}
+.seg button{padding:9px 14px;font-size:.85rem;background:var(--card);color:var(--fg);border:0;cursor:pointer}
+.seg button+button{border-left:1px solid var(--brd)}
+.seg button:hover{filter:brightness(1.15)}
+.seg button[aria-checked="true"]{font-weight:700}
+.seg button[aria-checked="true"][data-w="auto"]{background:var(--acc);color:#04202e}
+.seg button[aria-checked="true"][data-w="off"]{background:var(--warn);color:#fff}
+.seg button[aria-checked="true"][data-w="on"]{background:var(--ok);color:#06220a}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:12px}
+.card{background:var(--card);border-radius:10px;padding:8px 10px}
+.card .v{font-size:1.35rem;font-weight:700;color:var(--acc)}
+.card .l{font-size:.72rem;opacity:.7}
+.card.warn .v{color:var(--warn)}
+.panel{background:var(--card);border-radius:10px;padding:12px;margin-bottom:12px}
+.panel h2{font-size:.95rem;margin-bottom:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button.cmd{background:#263041;color:var(--fg);border:1px solid #3a4a61;border-radius:8px;padding:9px 14px;font-size:.85rem;cursor:pointer}
+button.cmd.on{background:var(--ok);color:#06220a;border-color:var(--ok)}
+button.cmd.stop{background:var(--warn);color:#fff;border-color:var(--warn)}
+button.cmd:hover{filter:brightness(1.15)}
+input,select{background:#0d1218;color:var(--fg);border:1px solid var(--brd);border-radius:6px;padding:6px 8px;font-size:.9rem}
+table{width:100%;border-collapse:collapse;font-size:.85rem}
+td,th{padding:5px 8px;border-bottom:1px solid var(--brd);text-align:left}
+td:last-child,th:last-child{text-align:right}
+.gauge{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.gbar{flex:1;min-width:180px;background:var(--card);border-radius:10px;padding:10px}
+.gbar .bar{height:10px;background:#0d1218;border-radius:5px;margin-top:6px;overflow:hidden}
+.gbar .fill{height:100%;background:var(--acc);border-radius:5px}
+.gbar .fill.w{background:var(--warn)}
+.steps{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px}
+.step{flex:1;min-width:110px;text-align:center;font-size:.78rem;padding:8px 4px;border:1px solid var(--brd);border-radius:8px;opacity:.45}
+.step.act{opacity:1;border-color:var(--acc);color:var(--acc);font-weight:700}
+.step.done{opacity:.9;border-color:var(--ok);color:var(--ok)}
+.log{font-size:.75rem;white-space:pre-wrap;max-height:160px;overflow-y:auto}
+@media(max-width:480px){.card .v{font-size:1.1rem} h1{font-size:1rem}}
+</style></head><body>
+<header>
+ <h1>⚗️ Автоматика — ректификация</h1>
+ <div style="display:flex;gap:6px;flex-wrap:wrap">
+  <span class="badge ok" id="conn">● демо-данные</span>
+  <span class="badge" id="hMode">Ректификация</span>
+  <span class="badge" id="hState">Ожидание</span>
+ </div>
+</header>
+<nav id="tabs">
+ <button data-t="ov" class="act">Процесс</button>
+ <button data-t="valves">Отбор и клапаны</button>
+ <button data-t="cal">Калибровка</button>
+ <button data-t="log">Журнал</button>
+</nav>
+
+<!-- ===== ОБЗОР ===== -->
+<section id="t-ov">
+ <div class="grid">
+  <div class="card"><div class="v" id="vTca">—</div><div class="l">ТСА, °C</div></div>
+  <div class="card"><div class="v" id="vTsar">—</div><div class="l">Царга 1 (вверх), °C</div></div>
+  <div class="card"><div class="v" id="vSteam">—</div><div class="l">Царга 2 (низ), °C</div></div>
+  <div class="card"><div class="v" id="vCube">—</div><div class="l">Куб, °C</div></div>
+  <div class="card"><div class="v" id="vPress">—</div><div class="l">Куб, кПа</div></div>
+  <div class="card" id="cW1"><div class="v" id="vW1">—</div><div class="l">Вода вых.1, °C</div></div>
+  <div class="card" id="cW2"><div class="v" id="vW2">—</div><div class="l">Вода вых.2, °C</div></div>
+  <div class="card"><div class="v" id="vPow">—</div><div class="l">Мощность, Вт</div></div>
+  <div class="card"><div class="v" id="vEn">—</div><div class="l">Электр. кВт</div></div>
+  <div class="card"><div class="v" id="vFlow">—</div><div class="l">Расход воды, л</div></div>
+ </div>
+ <div class="panel"><h2>Этапы</h2>
+  <div class="steps">
+   <div class="step" id="st0">Разгон</div>
+   <div class="step" id="st1">Стабилизация</div>
+   <div class="step" id="st2">Головы (узел №1)</div>
+   <div class="step" id="st3">Тело (узел №2)</div>
+  </div>
+  <div class="gauge">
+   <div class="gbar"><div>Т царги: <b id="rTsar">—</b> °C</div>
+    <div class="bar"><div class="fill" id="rBar" style="width:0%"></div></div>
+    <div style="font-size:.75rem;opacity:.7">дрейф ±0.3 °C — допуск тела</div></div>
+   <div class="gbar"><div>Стабилизация: <b id="rStab">0:00</b> / 15:00</div>
+    <div class="bar"><div class="fill" id="rStabBar" style="width:0%"></div></div></div>
+  </div>
+  <div class="row">
+   <button class="cmd" id="qStart">Старт</button>
+   <button class="cmd" id="qRaz">Разгон</button>
+   <button class="cmd" id="qPause">Пауза отбора</button>
+   <button class="cmd" id="qHeads">Головы</button>
+   <button class="cmd" id="qBody">Тело</button>
+   <button class="cmd stop" id="qStop">Аварийный стоп</button>
+   <div class="seg" id="waterSeg" role="radiogroup" aria-label="Клапан воды: АВТО / ВЫКЛ / ВКЛ">
+    <button data-w="auto" aria-checked="true">АВТО</button>
+    <button data-w="off" aria-checked="false">ВЫКЛ</button>
+    <button data-w="on" aria-checked="false">ВКЛ</button>
+   </div>
+   <span style="font-size:.85rem;opacity:.7;flex-basis:100%">Клапан воды (АВТО — ручной режим имеет приоритет)</span>
+  </div>
+ </div>
+ <div class="panel"><h2>Отбор (мл/ч)</h2>
+  <table>
+   <tr><th>Узел</th><th>Скорость</th><th>Клапан</th><th>Отобрано</th></tr>
+   <tr><td>№1 головы (ц. пастеризации)</td><td id="rhRate">250</td><td id="rhValve">закрыт</td><td id="rhVol">0 мл</td></tr>
+   <tr><td>№2 тело (над осн. царгой)</td><td id="rbRate">2500</td><td id="rbValve">закрыт</td><td id="rbVol">0 мл</td></tr>
+  </table>
+ </div>
+</section>
+
+<!-- ===== КЛАПАНЫ ===== -->
+<section id="t-valves" hidden>
+ <div class="panel"><h2>Клапаны отбора (нормально закрытые)</h2>
+  <table>
+   <tr><th>Клапан</th><th>Пин</th><th>Состояние</th><th>Доля открытия</th><th>Ручной режим</th></tr>
+   <tr><td>Узел №1 — головы</td><td>GPIO10</td><td id="cl1">закрыт</td><td id="cd1">0%</td>
+    <td><button class="cmd" id="m1">Вкл вручную</button></td></tr>
+   <tr><td>Узел №2 — тело</td><td>GPIO11</td><td id="cl2">закрыт</td><td id="cd2">0%</td>
+    <td><button class="cmd" id="m2">Вкл вручную</button></td></tr>
+   <tr><td>Вода охлаждения</td><td>GPIO16</td><td id="clW">открыт (авто)</td><td>—</td><td><button class="cmd" id="mW">Вернуть в АВТО</button></td></tr>
+  </table>
+ </div>
+ <div class="panel"><h2>Старт-стоп (отбор тела)</h2>
+  <div class="row">
+   <label>Режим <select id="ssMode">
+    <option value="off">Выключен</option>
+    <option value="delta">По дельте</option>
+    <option value="jump">По залёту</option>
+   </select></label>
+   <button class="cmd" id="ssSave">Сохранить</button>
+   <span class="badge" id="ssState">—</span>
+  </div>
+  <div class="row" id="ssRowDelta" style="margin-top:8px" hidden>
+   <label>Дельта Царга1 − Царга2, °C <input id="ssDelta" type="number" value="0.8" step="0.1" style="width:70px"></label>
+   <label>Гистерезис, °C <input id="ssHys" type="number" value="0.2" step="0.1" style="width:70px"></label>
+   <span style="font-size:.85rem;opacity:.7">Сейчас Δ: <b id="ssCurDelta">—</b> °C</span>
+  </div>
+  <div class="row" id="ssRowJump" style="margin-top:8px" hidden>
+   <label>Датчик <select id="ssSensor">
+    <option value="tsarga">Царга 1 (вверх)</option>
+    <option value="steam">Царга 2 (низ)</option>
+    <option value="tca">ТСА</option>
+   </select></label>
+   <label>Уставка, °C <input id="ssThr" type="number" value="88.5" step="0.1" style="width:70px"></label>
+   <label>Превышение, °C <input id="ssExc" type="number" value="0.5" step="0.1" style="width:70px"></label>
+   <span style="font-size:.85rem;opacity:.7">Сейчас: <b id="ssCurT">—</b> °C</span>
+  </div>
+  <div class="row" id="ssRowOff" style="margin-top:8px" hidden>
+   <span style="font-size:.9rem;color:var(--warn)">Не забудь включить старт-стоп! 🙂</span>
+  </div>
+ </div>
+ <div class="panel"><h2>Настройки дозирования</h2>
+  <div class="row">
+   <label>Период, с <input id="dPer" type="number" value="10" min="2" max="60" style="width:60px"></label>
+   <label>Скорость голов, мл/ч <input id="dH" type="number" value="250" style="width:80px"></label>
+   <label>Скорость тела, мл/ч <input id="dB" type="number" value="2500" style="width:80px"></label>
+   <label>Объём голов, мл <input id="dVH" type="number" value="60" min="0" style="width:75px"></label>
+   <label>Объём тела, мл <input id="dVB" type="number" value="5000" min="0" style="width:80px"></label>
+   <label>Поток клапана 100%, мл/ч <input id="dMax" type="number" value="6000" style="width:80px"></label>
+   <button class="cmd" id="dSave">Сохранить</button>
+  </div>
+  <p style="font-size:.8rem;opacity:.7;margin-top:8px">Доля открытия = скорость ÷ поток при 100%. Внутри периода клапан открыт эту долю времени. Аварии и «стоп» закрывают все НЗ-клапаны принудительно.</p>
+ </div>
+</section>
+
+<!-- ===== КАЛИБРОВКА ===== -->
+<section id="t-cal" hidden>
+ <div class="panel"><h2>Смещения DS18B20, °C</h2>
+  <div class="row" id="calDs"></div>
+  <p style="font-size:.8rem;opacity:.7;margin-top:6px">Сравни с эталонным термометром и введи поправку (−5…+5).</p>
+ </div>
+ <div class="panel"><h2>Расход воды (YF-S201)</h2>
+  <div class="row"><label>Импульсов на литр <input id="calFlow" type="number" value="450" style="width:80px"></label>
+  <span style="font-size:.85rem;opacity:.7">Текущий расчётный расход: <b id="calFlowV">—</b> л/мин</span></div>
+ </div>
+ <div class="panel"><h2>Давление в кубе</h2>
+  <div class="row"><label>Ноль, В <input id="calPz" type="number" value="0.33" step="0.01" style="width:70px"></label>
+  <label>кПа/В <input id="calPk" type="number" value="100" step="1" style="width:70px"></label>
+  <span style="font-size:.85rem;opacity:.7">Сейчас: <b id="calPv">—</b> кПа</span></div>
+ </div>
+ <div class="panel"><h2>PZEM-004T (электричество)</h2>
+  <div class="row"><label>Коэф. тока <input id="calPw" type="number" value="1.00" step="0.01" style="width:70px"></label>
+  <label>Сброс счётчика кВт·ч <button class="cmd" id="calEnRst">Сбросить</button></label>
+  <span style="font-size:.85rem;opacity:.7">Сейчас: <b id="calPwV">—</b> Вт / <b id="calEnV">—</b> кВт·ч</span></div>
+ </div>
+ <div class="panel"><h2>Пороги аварий</h2>
+  <div class="row">
+   <label>Т куба, °C <input id="alC" type="number" value="100" style="width:60px"></label>
+   <label>Т ТСА, °C <input id="alT" type="number" value="60" style="width:60px"></label>
+   <label>Т воды, °C <input id="alW" type="number" value="55" style="width:60px"></label>
+   <label>Давление, кПа <input id="alP" type="number" value="25" style="width:60px"></label>
+   <label>Мин. вода, л/мин <input id="alF" type="number" value="0.8" step="0.1" style="width:60px"></label>
+   <button class="cmd" id="alSave">Сохранить</button>
+  </div>
+ </div>
+ <button class="cmd" id="calStore">💾 Сохранить всю калибровку</button>
+ <span id="calMsg" style="font-size:.85rem;color:var(--ok);margin-left:8px"></span>
+</section>
+
+<!-- ===== ЖУРНАЛ ===== -->
+<section id="t-log" hidden>
+ <div class="panel"><h2>Журнал событий</h2><div class="log" id="logBox"></div>
+ <button class="cmd" style="margin-top:8px" id="logClr">Очистить</button></div>
+</section>
+
+<script>
+"use strict";
+// ---------- Демо-данные (имитация опроса датчиков) ----------
+const S={cube:23.5,tsarga:22.8,tca:21.5,steam:22.0,w1:19.5,w2:19.8,flow:2.4,press:0,
+ pow:0,en:0,phase:-1,raz:false,pause:false,sel:"OFF",v1:false,v2:false,
+ hRate:250,bRate:2500,volH:0,volB:0,volW:0,duty1:0,duty2:0,manual1:false,manual2:false,wMode:"auto"};
+// старт-стоп отбора тела
+const SSMODES={off:"Выключен",delta:"По дельте",jump:"По залёту"};
+const SSDEF={mode:"off",delta:0.8,hys:0.2,sensor:"tsarga",thr:88.5,exc:0.5};
+const SS=Object.assign({},SSDEF,JSON.parse(localStorage.getItem("startstop")||"{}"));
+S.ssMode=SS.mode;S.ssDelta=SS.delta;S.ssHys=SS.hys;S.ssSensor=SS.sensor;S.ssThr=SS.thr;S.ssExc=SS.exc;S.ssStop=false;
+// целевые объёмы отбора голов/тела (localStorage)
+const DOS=Object.assign({hTarget:60,bTarget:5000},JSON.parse(localStorage.getItem("dosing")||"{}"));
+S.hTarget=DOS.hTarget;S.bTarget=DOS.bTarget;
+const $=id=>document.getElementById(id);
+const f1=x=>x.toFixed(1);
+
+// ---------- Калибровка (localStorage) ----------
+const CAL=JSON.parse(localStorage.getItem("cal")||'{"ds":[0,0,0,0,0,0],"flow":450,"pz":0.33,"pk":100,"pw":1}');
+const DSN=["Куб","Царга 1 (вверх)","ТСА","Царга 2 (низ)","Вода вых.1","Вода вых.2"];
+const calDs=$("calDs");
+DSN.forEach((n,i)=>{const l=document.createElement("label");l.innerHTML=n+
+ ` <input type="number" step="0.1" value="${CAL.ds[i]}" data-i="${i}" class="dsOff" style="width:65px">`;calDs.appendChild(l);});
+
+// ---------- Симуляция ----------
+let rectPhase=0,stabT=0,run=false,procSec=0;
+setInterval(()=>{
+ const on=run;
+ if(on)procSec++;
+ S.volW+=on?S.flow/60:0; // счётчик воды, л (только во время процесса)
+ S.cube+=on?(S.cube<95?(Math.random()*0.06):0):-0.02;
+ S.tsarga+=on?(rectPhase>=1?((88-S.tsarga)*0.01+ (Math.random()-.5)*0.02):(S.tsarga<S.cube-3?0.15:0)):-0.01;
+ S.tca+=on?(S.tca<55?0.03:-0.05):-0.01;
+ S.steam+=on?((88-S.steam)*0.02+Math.sin(Date.now()/15000)*0.4+(Math.random()-.5)*0.1):-0.02;
+ S.w1=19.5+S.pow/3500*8+(Math.random()-.5)*0.1;
+ S.w2=19.8+(S.tca-20)/4+(Math.random()-.5)*0.1;
+ S.flow=2.4+Math.sin(Date.now()/9000)*0.15+(Math.random()-.5)*0.05;
+ S.pow=on?(rectPhase==0?3300:2200)+(Math.random()-.5)*60:0;
+ S.press=on?S.pow/3500*12+(Math.random()-.5)*0.4:0;
+ S.en+=S.pow/3600e3;
+ // фазы ректификации
+ if(on&&rectPhase==0){stabT++;if(S.tsarga>87.2){rectPhase=1;stabT=0;logAdd("Стабилизация начата");}}
+ else if(on&&rectPhase==1){stabT++;if(stabT>15){rectPhase=2;logAdd("Стабилизация завершена → головы");}}
+ else if(on&&rectPhase==2){S.volH+=S.hRate/3600;if(S.volH>=S.hTarget){rectPhase=3;logAdd("Головы отобраны ("+Math.round(S.volH)+" мл) → переход к телу");}}
+ else if(on&&rectPhase==3){S.volB+=S.bRate/3600;if(S.volB>=S.bTarget){run=false;logAdd("Тело отобрано ("+Math.round(S.volB)+" мл) — целевой объём достигнут, процесс завершён");}}
+ S.sel=on?(rectPhase==2?"HEADS":rectPhase==3?"BODY":"OFF"):"OFF";
+ const duty=r=>Math.min(1,r/6000);
+ S.duty1=S.sel=="HEADS"?duty(S.hRate):0;S.duty2=S.sel=="BODY"?duty(S.bRate):0;
+ S.v1=S.manual1||!!S.duty1;S.v2=S.manual2||!!S.duty2;
+ if(S.manual1)S.volH+=S.hRate/3600;if(S.manual2)S.volB+=S.bRate/3600;
+ // старт-стоп отбора тела
+ if(S.ssMode=="delta"){
+  const d=S.tsarga-S.steam;
+  if(!S.ssStop&&d>S.ssDelta){S.ssStop=true;logAdd("Старт-стоп: СТОП по дельте ("+f1(d)+" °C)");}
+  else if(S.ssStop&&d<S.ssDelta-S.ssHys){S.ssStop=false;logAdd("Старт-стоп: СТАРТ по дельте ("+f1(d)+" °C)");}
+ }else if(S.ssMode=="jump"){
+  const t=S[S.ssSensor];
+  if(!S.ssStop&&t>S.ssThr+S.ssExc){S.ssStop=true;logAdd("Старт-стоп: СТОП по залёту ("+f1(t)+" °C)");}
+  else if(S.ssStop&&t<S.ssThr-S.ssHys){S.ssStop=false;logAdd("Старт-стоп: СТАРТ по залёту ("+f1(t)+" °C)");}
+ }else S.ssStop=false;
+ if(S.ssStop){S.duty2=0;S.v2=false;} // питание клапана тела отключено
+ render();
+},1000);
+
+// ---------- Отрисовка ----------
+function render(){
+ $("vCube").textContent=f1(S.cube);$("vTsar").textContent=f1(S.tsarga);$("vTca").textContent=f1(S.tca);
+ $("vSteam").textContent=f1(S.steam);$("vW1").textContent=f1(S.w1);$("vW2").textContent=f1(S.w2);
+ $("cW1").className="card"+(S.w1>55?" warn":"");$("cW2").className="card"+(S.w2>55?" warn":"");
+ $("vFlow").textContent=S.volW.toFixed(1);$("vPress").textContent=f1(S.press);
+ $("vPow").textContent=Math.round(S.pow);$("vEn").textContent=S.en.toFixed(3);
+ // ректификация
+ const names=["Разгон","Стабилизация","Головы (узел №1)","Тело (узел №2)"];
+ for(let i=0;i<4;i++){const el=$("st"+i);
+  el.className="step"+(run&&i==rectPhase?" act":run&&i<rectPhase?" done":"");}
+ $("rTsar").textContent=f1(S.tsarga);
+ $("rBar").style.width=Math.max(0,Math.min(100,(S.tsarga-70)/20*100))+"%";
+ $("rStab").textContent=Math.floor(Math.min(stabT,900)/60)+":"+String(Math.min(stabT,900)%60).padStart(2,"0");
+ $("rStabBar").style.width=(Math.min(stabT,900)/900*100)+"%";
+ $("rhRate").textContent=S.hRate;$("rbRate").textContent=S.bRate;
+ $("rhValve").textContent=S.v1?"ОТКРЫТ":"закрыт";
+ $("rbValve").textContent=S.ssStop?"СТОП (старт-стоп)":S.v2?"ОТКРЫТ":"закрыт";
+ // старт-стоп
+ const ssEl=$("ssState");
+ ssEl.textContent=S.ssMode=="off"?"—":(S.ssStop?"СТОП":"СТАРТ");
+ ssEl.className="badge"+(S.ssMode=="off"?"":S.ssStop?" al":" ok");
+ $("ssCurDelta").textContent=f1(Math.max(0,S.tsarga-S.steam));
+ $("ssCurT").textContent=f1(S[S.ssSensor]);
+ $("rhVol").textContent=Math.round(S.volH)+" мл";$("rbVol").textContent=Math.round(S.volB)+" мл";
+ // клапаны
+ $("cl1").textContent=S.v1?"ОТКРЫТ":"закрыт";$("cl2").textContent=S.v2?"ОТКРЫТ":"закрыт";
+ $("cd1").textContent=Math.round(S.duty1*100)+"%";$("cd2").textContent=Math.round(S.duty2*100)+"%";
+ $("m1").className="cmd"+(S.manual1?" on":"");$("m2").className="cmd"+(S.manual2?" on":"");
+ // вода: тройной переключатель АВТО/ВЫКЛ/ВКЛ, ручной имеет приоритет
+ const wAuto=S.wMode=="auto";
+ $("clW").textContent=S.wMode=="on"?"ОТКРЫТ (вручную)":S.wMode=="off"?"ЗАКРЫТ (вручную)":"открыт (авто)";
+ document.querySelectorAll("#waterSeg button").forEach(b=>{
+  b.setAttribute("aria-checked",b.dataset.w===S.wMode?"true":"false");});
+ $("mW").className="cmd"+(wAuto?"":" on");
+ // калибровка — живые значения
+ $("calFlowV").textContent=f1(S.flow);$("calPv").textContent=f1(S.press);
+ $("calPwV").textContent=Math.round(S.pow);$("calEnV").textContent=S.en.toFixed(2);
+ // шапка
+ $("hState").textContent=run?names[rectPhase]:"Ожидание";
+ $("hMode").textContent=S.sel=="HEADS"?"Головы":S.sel=="BODY"?"Тело":"—";
+ $("logBox").textContent=LOG.join("\n");
+}
+function logAdd(s){const t=new Date().toLocaleTimeString();LOG.unshift(t+"  "+s);if(LOG.length>50)LOG.pop();}
+const LOG=["— тестовая страница, данные демонстрационные —"];
+logAdd("Страница загружена");
+
+// ---------- Управление ----------
+const cmdLog=c=>{logAdd("Команда: "+c);};
+$("qStart").onclick=()=>{if(!run){S.en=0;S.volW=0;procSec=0;}run=true;cmdLog("Старт — счётчики обнулены");};
+$("qRaz").onclick=()=>{if(!run){S.en=0;S.volW=0;procSec=0;}run=true;rectPhase=0;cmdLog("Разгон — счётчики обнулены");};
+$("qPause").onclick=()=>cmdLog("Пауза отбора");
+$("qHeads").onclick=()=>{rectPhase=2;run=true;cmdLog("Головы (узел №1)");};
+$("qBody").onclick=()=>{rectPhase=3;run=true;cmdLog("Тело (узел №2)");};
+$("qStop").onclick=()=>{
+ if(run){
+  const h=Math.floor(procSec/3600),m=Math.floor(procSec/60)%60,s=procSec%60;
+  const tm=h+":"+String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");
+  logAdd("Процесс остановлен. Время работы: "+tm+", израсходовано: "+S.en.toFixed(3)+" кВт, воды: "+S.volW.toFixed(1)+" л");
+ }
+ run=false;S.v1=S.v2=false;S.manual1=S.manual2=false;cmdLog("АВАРИЙНЫЙ СТОП");};
+$("m1").onclick=()=>{S.manual1=!S.manual1;cmdLog("Клапан №1 вручную: "+(S.manual1?"ВКЛ":"ВЫКЛ"));};
+$("m2").onclick=()=>{S.manual2=!S.manual2;cmdLog("Клапан №2 вручную: "+(S.manual2?"ВКЛ":"ВЫКЛ"));};
+// вода: тройной переключатель АВТО/ВЫКЛ/ВКЛ (ручной режим имеет приоритет над автоматикой)
+const WNAMES={auto:"АВТО",off:"ВЫКЛ",on:"ВКЛ"};
+document.querySelectorAll("#waterSeg button").forEach(b=>b.onclick=()=>{
+ if(S.wMode!==b.dataset.w){S.wMode=b.dataset.w;
+  cmdLog("Клапан воды: "+WNAMES[S.wMode]+(S.wMode=="auto"?" (управление автоматикой)":" (ручной приоритет)"));}});
+$("mW").onclick=()=>{if(S.wMode!="auto"){S.wMode="auto";cmdLog("Клапан воды: возврат в АВТО");}};
+$("dSave").onclick=()=>{S.hRate=+$("dH").value;S.bRate=+$("dB").value;
+ S.hTarget=Math.max(0,+$("dVH").value);S.bTarget=Math.max(0,+$("dVB").value);
+ localStorage.setItem("dosing",JSON.stringify({hTarget:S.hTarget,bTarget:S.bTarget}));
+ cmdLog("Дозирование сохранено (головы: "+S.hTarget+" мл, тело: "+S.bTarget+" мл)");};
+// старт-стоп
+const ssVis=()=>{
+ $("ssRowDelta").hidden=S.ssMode!="delta";
+ $("ssRowJump").hidden=S.ssMode!="jump";
+ $("ssRowOff").hidden=S.ssMode!="off";
+};
+$("ssMode").value=S.ssMode;$("ssDelta").value=S.ssDelta;$("ssHys").value=S.ssHys;
+$("dVH").value=S.hTarget;$("dVB").value=S.bTarget;
+$("ssSensor").value=S.ssSensor;$("ssThr").value=S.ssThr;$("ssExc").value=S.ssExc;
+ssVis();
+$("ssMode").onchange=()=>{S.ssMode=$("ssMode").value;ssVis();cmdLog("Режим старт-стоп: "+SSMODES[S.ssMode]);};
+$("ssSave").onclick=()=>{
+ S.ssMode=$("ssMode").value;S.ssDelta=+$("ssDelta").value;S.ssHys=+$("ssHys").value;
+ S.ssSensor=$("ssSensor").value;S.ssThr=+$("ssThr").value;S.ssExc=+$("ssExc").value;
+ localStorage.setItem("startstop",JSON.stringify({mode:S.ssMode,delta:S.ssDelta,hys:S.ssHys,sensor:S.ssSensor,thr:S.ssThr,exc:S.ssExc}));
+ cmdLog("Настройки старт-стоп сохранены ("+SSMODES[S.ssMode]+")");};
+$("calEnRst").onclick=()=>{S.en=0;cmdLog("Счётчик кВт·ч сброшен");};
+$("logClr").onclick=()=>{LOG.length=0;logAdd("Журнал очищен");};
+$("calStore").onclick=()=>{
+ document.querySelectorAll(".dsOff").forEach(i=>CAL.ds[i.dataset.i]=+i.value);
+ CAL.flow=+$("calFlow").value;CAL.pz=+$("calPz").value;CAL.pk=+$("calPk").value;CAL.pw=+$("calPw").value;
+ localStorage.setItem("cal",JSON.stringify(CAL));
+ $("calMsg").textContent="Калибровка сохранена (localStorage)";setTimeout(()=>$("calMsg").textContent="",2500);
+ logAdd("Калибровка сохранена");};
+$("alSave").onclick=()=>{localStorage.setItem("alarms",JSON.stringify({c:$("alC").value,t:$("alT").value,w:$("alW").value,p:$("alP").value,f:$("alF").value}));logAdd("Пороги аварий сохранены");};
+
+// ---------- Вкладки ----------
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
+ document.querySelectorAll("#tabs button").forEach(x=>x.classList.remove("act"));
+ b.classList.add("act");
+ ["ov","valves","cal","log"].forEach(t=>$("t-"+t).hidden=t!==b.dataset.t);
+ });
+render();
+</script></body></html>

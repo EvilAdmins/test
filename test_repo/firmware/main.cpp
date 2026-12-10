@@ -767,7 +767,8 @@ void webSetup() {
       // облако (MQTT): подключён ли брокер и его настройки для вкладки «Сеть»
       ",\"mqtt\":" + String(mqttOk && mqtt.connected() ? "true" : "false") +
       ",\"mqHost\":\"" + mqttHost + "\",\"mqPort\":" + String(mqttPort) +
-      ",\"mqUser\":\"" + mqttUser + "\",\"mqDev\":\"" + mqttDevId + "\"" +
+      ",\"mqUser\":\"" + mqttUser + "\",\"mqPass\":\"" + mqttPass + "\"" +
+      ",\"mqDev\":\"" + mqttDevId + "\"" +
       ",\"rssi\":" + String(staConnected ? WiFi.RSSI() : 0) +
       ",\"apIp\":\"" + WiFi.softAPIP().toString() + "\"" +
       ",\"apSsid\":\"" + apSsid + "\"" +

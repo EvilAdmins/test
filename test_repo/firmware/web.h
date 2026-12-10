@@ -243,6 +243,7 @@ body[data-src="cloud"] section:not(#t-net) input:not(.cloud-allow){opacity:.4;po
  <div class="panel"><h2>Журнал</h2><div id="logBox"></div></div>
 </section>
 
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -273,8 +274,8 @@ $("calDsSave").onclick=()=>{
 // --- команды ---
 function cmd(c){fetch("/api/cmd",{method:"POST",body:new URLSearchParams("c="+c)});}
 $("qRaz").onclick=()=>cmd("razgon");$("qPause").onclick=()=>cmd("pause");
-$("qStart").onclick=()=>cmd("start");$("qStop").onclick=()=>cmd("stop");
-document.querySelectorAll("#waterSeg button").forEach(b=>b.onclick=()=>cmd("water_"+b.dataset.w));
+$("qStart").onclick=()=>cmd("start");$("qStop").onclick=()=>{if(!mqDevSend("estop"))cmd("stop");};
+document.querySelectorAll("#waterSeg button").forEach(b=>b.onclick=()=>{if(!mqDevSend("water_"+b.dataset.w))cmd("water_"+b.dataset.w);});
 document.querySelectorAll("#pasSeg button").forEach(b=>b.onclick=()=>{
  fetch("/api/set",{method:"POST",body:new URLSearchParams("past="+(b.dataset.p=="1"?1:0))});});
 
@@ -313,9 +314,37 @@ function applySrc(){
 }
 document.querySelectorAll('input[name="src"]').forEach(x=>x.onchange=()=>{
  localStorage.setItem("src",x.value);applySrc();
- if(x.value==="cloud")alert("Режим «Облако»: активны только аварийный стоп и клапан воды.\nУправление из интернета — на странице https://eviladmins.github.io/avtomatika-ui/");
+ if(x.value==="cloud"){mqDevConnect();
+  alert("Режим «Облако»: активны только аварийный стоп и клапан воды.");}
+ else mqDevDisconnect();
 });
 applySrc();
+// --- облако (MQTT): встроенная морда сама подключается к брокеру в режиме «Облако» ---
+// Данные брокера берутся из /api/status (введены во вкладке «Сеть» на устройстве).
+let mqDev=null;
+function mqDevConnect(){
+ if(typeof mqtt==="undefined"){alert("Не загрузилась библиотека mqtt.js (нужен интернет на этом устройстве)");return;}
+ if(!ST.mqHost){alert("Сначала задайте брокер выше («Облако (MQTT-брокер)») и сохраните");return;}
+ if(mqDev)mqDev.end(true);
+ mqDev=mqtt.connect("wss://"+ST.mqHost+":"+(ST.mqPort||9994)+"/mqtt",
+  {username:ST.mqUser||undefined,password:ST.mqPass||undefined,
+   clientId:(ST.mqUser||"user")+"_avtomatika_ui_"+Math.random().toString(16).slice(2),reconnectPeriod:5000});
+ mqDev.on("connect",()=>{logAdd("Облако: морда подключена к "+ST.mqHost);
+  mqDev.subscribe((ST.mqUser||"user")+"/avtomatika/"+(ST.mqDev||"kolonna1")+"/telemetry");});
+ mqDev.on("message",(topic,payload)=>{
+  try{const t=JSON.parse(payload.toString());Object.assign(ST,t);render();}catch(e){}
+  if(ST.alarm)logAdd("ОБЛАКО: ТРЕВОГА — "+(ST.alarmMsg||""));});
+ mqDev.on("close",()=>{logAdd("Облако: связь потеряна, переподключение...");});
+ mqDev.on("error",e=>{logAdd("Облако: ошибка — "+e.message);});
+}
+function mqDevDisconnect(){if(mqDev){mqDev.end(true);mqDev=null;}}
+function mqDevSend(cmd){                // true — команда ушла в облако
+ if(document.body.dataset.src==="cloud"&&mqDev&&mqDev.connected){
+  mqDev.publish((ST.mqUser||"user")+"/avtomatika/"+(ST.mqDev||"kolonna1")+"/cmd/"+cmd,"1");
+  logAdd("Облако: команда "+cmd);return true;}
+ if(document.body.dataset.src==="cloud"&&!mqDev)
+  logAdd("Облако не подключено — команда не отправлена");
+ return false;}
 // --- облако (MQTT): сохранение настроек брокера (POST /api/mqtt + перезагрузка) ---
 $("mqSave").onclick=()=>{
  fetch("/api/mqtt",{method:"POST",body:new URLSearchParams({
