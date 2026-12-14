@@ -4,7 +4,7 @@
 // Дизайн и структура повторяют веб-морду avtomatika-ui:
 // вкладки «Процесс» / «Отбор и клапаны» / «Калибровка» / «Журнал».
 // Данные: GET /api/status (JSON). Команды: POST /api/cmd?c=<cmd>.
-// Настройки: POST /api/set?... и POST /api/set_ds?o0=..&o5=..
+// Настройки: POST /api/set?..., POST /api/set_ds?o0=..&o5=.. и POST /api/set_rtd?o0=..&o1=..
 // Сеть: вкладка «Сеть» — точка доступа + домашний Wi-Fi (POST /api/wifi).
 // =====================================================================
 
@@ -147,7 +147,12 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
  <div class="panel"><h2>Смещения DS18B20, °C</h2>
   <div class="row" id="calDs"></div>
   <button class="cmd" id="calDsSave" style="margin-top:8px">Сохранить</button>
-  <p class="note">Сравни с эталонным термометром и введи поправку (−5…+5).</p>
+  <p class="note">Сравни с эталонным термометром и введи поправку (−5…+5). «Царга 1» и «Царга 2» — резервные датчики, активны при ошибке PT1000 (см. ниже).</p>
+ </div>
+ <div class="panel"><h2>Смещения PT1000 (MAX31865), °C</h2>
+  <div class="row" id="calRtd"></div>
+  <button class="cmd" id="calRtdSave" style="margin-top:8px">Сохранить</button>
+  <p class="note">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж. стали через MAX31865 (3-wire, опорный резистор 4300 Ом). Это основные датчики этих точек; при ошибке датчика прошивка автоматически подставляет DS18B20. Поправка −5…+5, хранится в NVS+SD.</p>
  </div>
  <div class="panel"><h2>Счетчик расхода воды</h2>
   <div class="row"><label>Импульсов на литр (YF-S201) <input id="calFlow" type="number" style="width:80px"></label>
@@ -253,8 +258,9 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
 "use strict";
 const $=id=>document.getElementById(id);
 const f1=x=>isFinite(x)?x.toFixed(1):"—";
-let ST={},filled=false,filled2=false,dsInit=false;
+let ST={},filled=false,filled2=false,dsInit=false,rtdInit=false;
 const dsOff=[0,0,0,0,0,0];
+const rtdOff=[0,0];
 
 // --- вкладки ---
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
@@ -275,6 +281,19 @@ $("calDsSave").onclick=()=>{
  document.querySelectorAll("#calDs input").forEach(i=>dsOff[i.dataset.i]=+i.value||0);
  const q=dsOff.map((v,i)=>"o"+i+"="+v.toFixed(1)).join("&");
  fetch("/api/set_ds",{method:"POST",body:new URLSearchParams(q)});};
+
+// --- смещения PT1000 (MAX31865) ---
+const RTDN=["Царга 1 (верх)","Царга 2 (низ)"];
+function drawRtd(){const c=$("calRtd");if(!c)return;c.innerHTML="";
+ RTDN.forEach((n,i)=>{const l=document.createElement("label");l.textContent=n+" ";
+  const inp=document.createElement("input");inp.type="number";inp.step="0.1";
+  inp.style.width="60px";inp.value=rtdOff[i].toFixed(1);inp.dataset.i=i;
+  l.appendChild(inp);c.appendChild(l);});}
+if($("calRtd"))drawRtd();
+if($("calRtdSave"))$("calRtdSave").onclick=()=>{
+ document.querySelectorAll("#calRtd input").forEach(i=>rtdOff[i.dataset.i]=+i.value||0);
+ const q=rtdOff.map((v,i)=>"o"+i+"="+v.toFixed(1)).join("&");
+ fetch("/api/set_rtd",{method:"POST",body:new URLSearchParams(q)});};
 
 // --- команды ---
 function cmd(c){fetch("/api/cmd",{method:"POST",body:new URLSearchParams("c="+c)});}
@@ -423,6 +442,8 @@ function render(){
   filled=true;}
  // смещения DS18B20 — из NVS контроллера, один раз
  if(!dsInit&&ST.dsOff){for(let i=0;i<6;i++)dsOff[i]=ST.dsOff[i]||0;drawDs();dsInit=true;}
+ // смещения PT1000 (MAX31865) — из NVS контроллера, один раз
+ if(!rtdInit&&ST.rtdOff){for(let i=0;i<2;i++)rtdOff[i]=ST.rtdOff[i]||0;drawRtd();rtdInit=true;}
  $("calFlowV").textContent=f1(ST.flow);$("calPv").textContent=f1(ST.press);
  $("calPwV").textContent=Math.round(ST.power||0);$("calEnV").textContent=(ST.energy||0).toFixed(2);
  // журнал

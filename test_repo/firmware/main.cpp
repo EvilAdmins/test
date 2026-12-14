@@ -8,6 +8,7 @@
 #include <Wire.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
+#include <Adafruit_MAX31865.h>          // PT1000 (царга верх/низ) через MAX31865
 #include <PZEM004Tv30.h>
 #include <Adafruit_SSD1306.h>
 #include <RTClib.h>                    // DS3231 — часы реального времени (I2C)
@@ -27,6 +28,13 @@
 // ---------- Оборудование ----------
 OneWire oneWire(PIN_ONE_WIRE);
 DallasTemperature ds(&oneWire);
+#ifdef USE_RTD_TSARGA
+// PT1000 через MAX31865 на SPI-шине SD-карты (свой CS у каждого модуля)
+Adafruit_MAX31865 rtdTs1(PIN_RTD_TS1_CS);
+Adafruit_MAX31865 rtdTs2(PIN_RTD_TS2_CS);
+bool rtdOk = false;                    // ответили ли оба MAX31865 при старте
+uint8_t rtdFault = 0;                  // последняя ошибка RTD (обрыв/КЗ — резерв DS18B20)
+#endif
 PZEM004Tv30 pzem(Serial1, PZEM_RX, PZEM_TX);
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 RTC_DS3231 rtc;                        // DS3231 на той же шине I2C (адрес 0x68)
@@ -50,6 +58,9 @@ Preferences nvs;   // хранение настроек веб-морды (ка�
 
 float tCube = NAN, tTsarga = NAN, tSteam = NAN, tTca = NAN, tWater1 = NAN, tWater2 = NAN;
 float dsOffset[6] = {0, 0, 0, 0, 0, 0};   // смещения DS18B20 (калибровка, веб-морда)
+#ifdef USE_RTD_TSARGA
+float rtdOffset[2] = {0, 0};               // смещения PT1000: [0] царга верх, [1] царга низ
+#endif
 float pressureKpa = 0;
 float flowLmin = 0;
 float powerW = 0, energyKwh = 0;
@@ -289,11 +300,31 @@ void readDs() {
   ds.requestTemperatures();
   // Показания с калибровочными смещениями (веб-морда: «Смещения DS18B20, °C»)
   tCube   = ds.getTempCByIndex(IDX_CUBE)        + dsOffset[IDX_CUBE];
-  tTsarga = ds.getTempCByIndex(IDX_TSARGA)      + dsOffset[IDX_TSARGA];
-  tSteam  = ds.getTempCByIndex(IDX_STEAM)       + dsOffset[IDX_STEAM];
   tTca    = ds.getTempCByIndex(IDX_TCA)         + dsOffset[IDX_TCA];
   tWater1 = ds.getTempCByIndex(IDX_WATER_OUT1)  + dsOffset[IDX_WATER_OUT1];
   tWater2 = ds.getTempCByIndex(IDX_WATER_OUT2)  + dsOffset[IDX_WATER_OUT2];
+  float dTs = ds.getTempCByIndex(IDX_TSARGA)    + dsOffset[IDX_TSARGA];
+  float dSt = ds.getTempCByIndex(IDX_STEAM)     + dsOffset[IDX_STEAM];
+#ifdef USE_RTD_TSARGA
+  // Царга 1 (верх) и царга 2 (низ): основные — PT1000 через MAX31865,
+  // резерв — DS18B20 (индексы 1/2). Ошибка датчика — подстановка резерва.
+  if (rtdOk) {
+    uint8_t f1 = rtdTs1.readFault(), f2 = rtdTs2.readFault();
+    rtdTs1.clearFault(); rtdTs2.clearFault();
+    if (f1 || f2) {
+      rtdFault = f1 | f2;
+      tTsarga = dTs; tSteam = dSt;
+      static bool rtdWarned = false;
+      if (!rtdWarned) { webLogAdd("MAX31865: ошибка датчика — резерв DS18B20"); rtdWarned = true; }
+    } else {
+      rtdFault = 0;
+      tTsarga = rtdTs1.temperature(RTD_R_NOMINAL, RTD_RREF) + rtdOffset[0];
+      tSteam  = rtdTs2.temperature(RTD_R_NOMINAL, RTD_RREF) + rtdOffset[1];
+    }
+  } else { tTsarga = dTs; tSteam = dSt; }
+#else
+  tTsarga = dTs; tSteam = dSt;
+#endif
 }
 
 void readFlow() {
@@ -426,6 +457,9 @@ void settingsSave() {
   nvs.putFloat("wMax", waterValveMax); nvs.putFloat("hMax", headsValveMax); nvs.putFloat("bMax", bodyValveMax);
   nvs.putFloat("ppl", flowPulsesPerL);
   nvs.putBytes("dsOff", dsOffset, sizeof(dsOffset));
+#ifdef USE_RTD_TSARGA
+  nvs.putBytes("rtdOff", rtdOffset, sizeof(rtdOffset));
+#endif
   nvs.putString("ssid", wifiSsid);    // домашняя сеть — через веб-морду
   nvs.putString("wpass", wifiPass);
   nvs.putString("apssid", apSsid);    // собственная сеть — через вкладку «Сеть»
@@ -457,6 +491,10 @@ void settingsLoad() {
   flowPulsesPerL = nvs.getFloat("ppl", flowPulsesPerL);
   if (nvs.getBytesLength("dsOff") == sizeof(dsOffset))
     nvs.getBytes("dsOff", dsOffset, sizeof(dsOffset));
+#ifdef USE_RTD_TSARGA
+  if (nvs.getBytesLength("rtdOff") == sizeof(rtdOffset))
+    nvs.getBytes("rtdOff", rtdOffset, sizeof(rtdOffset));
+#endif
   wifiSsid = nvs.getString("ssid", "");
   wifiPass = nvs.getString("wpass", "");
   apSsid = nvs.getString("apssid", apSsid);
@@ -482,6 +520,9 @@ void sdSettingsBackup() {
   f.printf("wMax=%.1f\nhMax=%.1f\nbMax=%.1f\n", waterValveMax, headsValveMax, bodyValveMax);
   f.printf("ppl=%.1f\n", flowPulsesPerL);
   for (int i = 0; i < 6; i++) f.printf("dsOff%d=%.3f\n", i, dsOffset[i]);
+#ifdef USE_RTD_TSARGA
+  f.printf("rtdOff0=%.3f\nrtdOff1=%.3f\n", rtdOffset[0], rtdOffset[1]);
+#endif
   f.printf("ssid=%s\nwpass=%s\n", wifiSsid.c_str(), wifiPass.c_str());
   f.printf("apssid=%s\nappass=%s\n", apSsid.c_str(), apPass.c_str());
   f.printf("mqhost=%s\nmqport=%d\nmquser=%s\nmqpass=%s\nmqdev=%s\n",
@@ -527,6 +568,10 @@ void sdSettingsRestore() {              // файл на карте перекр
       if (i >= 0 && i < 6) { dsOffset[i] = val; }
       else continue;
     }
+#ifdef USE_RTD_TSARGA
+    else if (k == "rtdOff0") rtdOffset[0] = val;
+    else if (k == "rtdOff1") rtdOffset[1] = val;
+#endif
     else continue;
     restored++;
   }
@@ -805,6 +850,11 @@ void webSetup() {
       ",\"alarmMsg\":\"" + alarmMsg + "\",\"dsOff\":[" +
       String(dsOffset[0],1)+","+String(dsOffset[1],1)+","+String(dsOffset[2],1)+","+
       String(dsOffset[3],1)+","+String(dsOffset[4],1)+","+String(dsOffset[5],1)+"]" +
+#ifdef USE_RTD_TSARGA
+      ",\"rtd\":" + String(rtdOk ? "true" : "false") +
+      ",\"rtdFault\":" + String(rtdFault) +
+      ",\"rtdOff\":[" + String(rtdOffset[0],1) + "," + String(rtdOffset[1],1) + "]" +
+#endif
       ",\"log\":[";
     for (int i = 0; i < 40; i++) {
       const String& line = webLog[(webLogIdx + i) % 40];
@@ -856,6 +906,20 @@ void webSetup() {
     settingsSave();
     r->send(200, "text/plain", "ok");
   });
+#ifdef USE_RTD_TSARGA
+  // Смещения PT1000: /api/set_rtd?o0=..&o1=.. (веб-морда: «Смещения PT1000, °C»)
+  server.on("/api/set_rtd", HTTP_POST, [](AsyncWebServerRequest* r) {
+    for (int i = 0; i < 2; i++) {
+      String k = "o" + String(i);
+      if (r->hasParam(k)) {
+        float x = r->getParam(k)->value().toFloat();
+        if (x >= -5 && x <= 5) rtdOffset[i] = x;
+      }
+    }
+    settingsSave();
+    r->send(200, "text/plain", "ok");
+  });
+#endif
   server.begin();
 }
 
@@ -886,6 +950,13 @@ void setup() {
 
   ds.begin();
   ds.setResolution(11);
+
+#ifdef USE_RTD_TSARGA
+  // PT1000 (MAX31865) — царга верх/низ, 3-wire, общая SPI с SD-картой
+  rtdOk = rtdTs1.begin(MAX31865_3WIRE) && rtdTs2.begin(MAX31865_3WIRE);
+  if (rtdOk) webLogAdd("PT1000 (MAX31865): царга верх/низ подключены (3-wire)");
+  else webLogAdd("MAX31865 не ответил — царга верх/низ на резерве DS18B20");
+#endif
 
   pinMode(PIN_WATER_FLOW, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_WATER_FLOW), flowIsr, RISING);
