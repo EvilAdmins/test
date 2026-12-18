@@ -8,6 +8,7 @@
 #include <Wire.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
+#include <Adafruit_MAX31865.h>          // PT1000 (царга верх/низ) через MAX31865
 #include <PZEM004Tv30.h>
 #include <Adafruit_SSD1306.h>
 #include <RTClib.h>                    // DS3231 — часы реального времени (I2C)
@@ -17,15 +18,22 @@
 #include <ESPmDNS.h>                   // http://avtomatika.local в домашней сети
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>          // скачивание морды с GitHub (HTTPS)
+#include <PubSubClient.h>              // облако: MQTT (удалённое управление)
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
 #include "web.h"
 
 #include "config.h"
+#include "certs.h"                         // корневые CA (ISRG Root X1/X2) — TLS без setInsecure
 
 // ---------- Оборудование ----------
 OneWire oneWire(PIN_ONE_WIRE);
 DallasTemperature ds(&oneWire);
+// PT1000 через MAX31865 на SPI-шине SD-карты (свой CS у каждого модуля)
+Adafruit_MAX31865 rtdTs1(PIN_RTD_TS1_CS);
+Adafruit_MAX31865 rtdTs2(PIN_RTD_TS2_CS);
+bool rtdOk = false;                    // ответили ли оба MAX31865 при старте
+uint8_t rtdFault = 0;                  // последняя ошибка RTD (обрыв/КЗ)
 PZEM004Tv30 pzem(Serial1, PZEM_RX, PZEM_TX);
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 RTC_DS3231 rtc;                        // DS3231 на той же шине I2C (адрес 0x68)
@@ -33,21 +41,54 @@ bool rtcOk = false;                    // ответила ли RTC при ст�
 bool sdOk = false;                     // смонтирована ли карта MicroSD
 String wifiSsid = "", wifiPass = "";   // учётные данные домашней сети (NVS+SD, веб-морда)
 bool staConnected = false;             // подключена ли домашняя сеть
+String apSsid = WIFI_AP_SSID, apPass = WIFI_AP_PASS; // собственная сеть автоматики (NVS+SD, веб-морда)
 volatile bool uiUpdReq = false;        // запрос на обновление морды с GitHub
+// Облако (MQTT): удалённое управление из интернета. Настройки брокера — NVS+SD,
+// вкладка «Сеть». Из облака принимаются только аварийный стоп и клапан воды.
+String mqttHost = MQTT_DEFAULT_HOST, mqttUser = MQTT_DEFAULT_USER;
+String mqttPass = MQTT_DEFAULT_PASS, mqttDevId = MQTT_DEFAULT_DEVID;
+uint16_t mqttPort = MQTT_DEFAULT_PORT;
+bool mqttOk = false;                   // подключён ли брокер
+uint32_t lastMqttTry = 0, lastTelemetry = 0;
 Preferences nvs;   // хранение настроек веб-морды (как localStorage в браузере)
 
 // ---------- Состояние ----------
 // Режим один — Ректификация (режим НБК удалён по веб-морде).
 
 float tCube = NAN, tTsarga = NAN, tSteam = NAN, tTca = NAN, tWater1 = NAN, tWater2 = NAN;
-float dsOffset[6] = {0, 0, 0, 0, 0, 0};   // смещения DS18B20 (калибровка, веб-морда)
+float dsOffset[DS_COUNT] = {};             // смещения DS18B20 (калибровка, веб-морда)
+float rtdOffset[2] = {0, 0};               // смещения PT1000: [0] царга верх, [1] царга низ
 float pressureKpa = 0;
 float flowLmin = 0;
 float powerW = 0, energyKwh = 0;
+bool pzemOk = false;                       // последний опрос PZEM-004T успешен?
 float selectionRate = 0;   // расчётная скорость отбора текущей фазы, мл/ч
 
 volatile uint32_t flowPulses = 0;
 void IRAM_ATTR flowIsr() { flowPulses++; }
+
+// ---------- Датчик протечки: лента Aquatrack, зона 1 (периметр основания) ----------
+// Пассивный 2-проводный шлейф на GPIO14 (внешняя подтяжка 100 кОм к 3,3 В):
+// сухо — цепь разомкнута, пин HIGH; вода замыкает электроды на GND — пин LOW.
+bool leak1 = false;                       // вода на ленте (подтверждено антидребезгом)
+
+void webLogAdd(const String& s);          // (определение ниже)
+void emergencyStop(const String& why);    // (определение ниже)
+void rectProcessReset();                  // сброс фаз ректификации (определение ниже)
+
+void readLeak() {
+  static uint32_t wetSince = 0;
+  if (digitalRead(PIN_LEAK_1) == LEAK_WET_STATE) {
+    if (wetSince == 0) wetSince = millis();
+    else if (!leak1 && millis() - wetSince >= LEAK_DEBOUNCE_MS) {
+      leak1 = true;                       // аварийный флаг — в /api/status и телеметрии
+      emergencyStop("ПРОТЕЧКА: периметр основания (Aquatrack)");
+    }
+  } else {
+    wetSince = 0;
+    if (leak1) { leak1 = false; webLogAdd("Лента протечки сухая — тревогу снять кнопкой Стоп"); }
+  }
+}
 
 uint32_t waterLostSince = 0;
 bool alarm = false;
@@ -261,6 +302,7 @@ void processFinish() {
         String(kwh, 2) + " кВт·ч, вода " + String(waterLitres, 1) + " л");
   running = false;
   selectionStop();
+  rectProcessReset();                   // фазы ректификации — в исходное (разгон) для нового Старта
 }
 
 void emergencyStop(const String& why) {
@@ -278,13 +320,29 @@ void emergencyStop(const String& why) {
 // ---------- Датчики ----------
 void readDs() {
   ds.requestTemperatures();
-  // Показания с калибровочными смещениями (веб-морда: «Смещения DS18B20, °C»)
+  // Показания с калибровочными смещениями (веб-морда: «Смещения DS18B20, °C»).
+  // На шине 4 датчика: ТСА, куб, вода вых.1, вода вых.2 (порядок = IDX_*).
   tCube   = ds.getTempCByIndex(IDX_CUBE)        + dsOffset[IDX_CUBE];
-  tTsarga = ds.getTempCByIndex(IDX_TSARGA)      + dsOffset[IDX_TSARGA];
-  tSteam  = ds.getTempCByIndex(IDX_STEAM)       + dsOffset[IDX_STEAM];
   tTca    = ds.getTempCByIndex(IDX_TCA)         + dsOffset[IDX_TCA];
   tWater1 = ds.getTempCByIndex(IDX_WATER_OUT1)  + dsOffset[IDX_WATER_OUT1];
   tWater2 = ds.getTempCByIndex(IDX_WATER_OUT2)  + dsOffset[IDX_WATER_OUT2];
+  // Царга 1 (верх) и Царга 2 (низ) — ТОЛЬКО PT1000 через MAX31865;
+  // резервных DS18B20 в этих точках больше нет (на шине 4 датчика).
+  // Ошибка датчика (обрыв/КЗ) — показания «—» и предупреждение в журнале.
+  if (rtdOk) {
+    uint8_t f1 = rtdTs1.readFault(), f2 = rtdTs2.readFault();
+    rtdTs1.clearFault(); rtdTs2.clearFault();
+    if (f1 || f2) {
+      rtdFault = f1 | f2;
+      tTsarga = NAN; tSteam = NAN;
+      static bool rtdWarned = false;
+      if (!rtdWarned) { webLogAdd("MAX31865: ошибка датчика — царга 1/2 недоступны (резерва DS18B20 нет)"); rtdWarned = true; }
+    } else {
+      rtdFault = 0;
+      tTsarga = rtdTs1.temperature(RTD_R_NOMINAL, RTD_RREF) + rtdOffset[0];
+      tSteam  = rtdTs2.temperature(RTD_R_NOMINAL, RTD_RREF) + rtdOffset[1];
+    }
+  } else { tTsarga = NAN; tSteam = NAN; }
 }
 
 void readFlow() {
@@ -312,8 +370,20 @@ void readPressure() {
 }
 
 void readPzem() {
-  powerW = pzem.power();
-  energyKwh = pzem.energy();
+  // PZEM-004T при обрыве UART возвращает NAN — раньше показания «замораживались»
+  // незаметно. Теперь: отказ фиксируется (pzemOk=false, предупреждение в журнале
+  // один раз на серию отказов), в /api/status и телеметрии уходит pzem:"false",
+  // а мощность/энергия в JSON обнуляются (не «зависший» мусор).
+  float p = pzem.power();
+  float e = pzem.energy();
+  if (isnan(p) || isnan(e) || p < 0 || e < 0) {
+    if (pzemOk) webLogAdd("PZEM-004T: нет ответа (обрыв UART?) — показания недействительны");
+    pzemOk = false;                    // последние валидные значения не портим
+    return;
+  }
+  pzemOk = true;
+  powerW = p;
+  energyKwh = e;
 }
 
 // ---------- Контроль безопасности ----------
@@ -335,6 +405,19 @@ void checkSafety() {
 }
 
 // ---------- Режимы ----------
+// Состояние фаз ректификации — файловые переменные (раньше были static внутри
+// rect_process и НЕ сбрасывались: после Стопа новый «Старт» продолжал с фазы
+// тела с несброшенным tsargaRef — процесс пропускал разгон/стабилизацию).
+bool rectStabilizing = true;
+uint32_t rectStabStart = 0;
+float rectTsargaRef = NAN;
+
+void rectProcessReset() {              // новый процесс — начинаем с разгона
+  rectStabilizing = true;
+  rectStabStart = 0;
+  rectTsargaRef = NAN;
+}
+
 void rect_process() {
   // Режим Ректификация:
   // 1) выход на режим: разгон до стабилизации Т царги;
@@ -343,33 +426,29 @@ void rect_process() {
   //    по целевому объёму — см. selectionDose);
   // 4) отбор тела — узел №2 (+ пастеризация узлом №1 при pastOn);
   //    контроль дрейфа Т царги: выход за RECT_BODY_TSARGA_BAND -> пауза отбора.
-  static bool stabilizing = true;
-  static uint32_t stabStart = 0;
-  static float tsargaRef = NAN;
-
-  if (stabilizing) {
+  if (rectStabilizing) {
     setPowerMode(true);  // разгон
     selectionStop();
-    if (isnan(tsargaRef)) { tsargaRef = tTsarga; stabStart = millis(); }
-    if (!isnan(tTsarga) && fabs(tTsarga - tsargaRef) < 0.05f &&
-        millis() - stabStart > RECT_STAB_MIN_S * 1000UL) {
-      stabilizing = false;
+    if (isnan(rectTsargaRef)) { rectTsargaRef = tTsarga; rectStabStart = millis(); }
+    if (!isnan(tTsarga) && fabs(tTsarga - rectTsargaRef) < 0.05f &&
+        millis() - rectStabStart > RECT_STAB_MIN_S * 1000UL) {
+      rectStabilizing = false;
       setPowerMode(false);
-      tsargaRef = tTsarga;
+      rectTsargaRef = tTsarga;
       webLogAdd("Стабилизация завершена, готов к отбору голов");
       if (selPhase == SEL_OFF) selectionStart(SEL_HEADS);  // авто-переход к головам
-    } else if (!isnan(tTsarga)) tsargaRef = tTsarga;
+    } else if (!isnan(tTsarga)) rectTsargaRef = tTsarga;
   } else {
     setPowerMode(false);  // рабочий отбор
     if (selPhase == SEL_OFF) selectionStart(SEL_HEADS);
-    if (!isnan(tTsarga) && !isnan(tsargaRef) && selPhase == SEL_BODY) {
-      float drift = tTsarga - tsargaRef;
+    if (!isnan(tTsarga) && !isnan(rectTsargaRef) && selPhase == SEL_BODY) {
+      float drift = tTsarga - rectTsargaRef;
       if (fabs(drift) > RECT_BODY_TSARGA_BAND) {
         valveWrite(PIN_VALVE_BODY, false); valveBodyOpen = false;  // пауза отбора тела
         rm2mPause(true);
       } else {
         rm2mPause(false);
-        tsargaRef = 0.9f * tsargaRef + 0.1f * tTsarga;  // мягкое слежение уставки
+        rectTsargaRef = 0.9f * rectTsargaRef + 0.1f * tTsarga;  // мягкое слежение уставки
       }
     }
   }
@@ -382,7 +461,7 @@ void drawLcd() {
   oled.setTextSize(1);
   oled.setCursor(0, 0);
   oled.printf("RECT P=%.0fW %.2fkWh %.1fl\n",
-    powerW, energyKwh, waterLitres);
+    pzemOk ? powerW : 0.0f, pzemOk ? energyKwh : 0.0f, waterLitres);
   oled.printf("Kub:%5.1f Ts1:%5.1f\n", tCube, tTsarga);
   oled.printf("Ts2:%5.1f TCA:%5.1f\n", tSteam, tTca);
   oled.printf("W1:%5.1f W2:%5.1f\n", tWater1, tWater2);
@@ -417,8 +496,16 @@ void settingsSave() {
   nvs.putFloat("wMax", waterValveMax); nvs.putFloat("hMax", headsValveMax); nvs.putFloat("bMax", bodyValveMax);
   nvs.putFloat("ppl", flowPulsesPerL);
   nvs.putBytes("dsOff", dsOffset, sizeof(dsOffset));
+  nvs.putBytes("rtdOff", rtdOffset, sizeof(rtdOffset));
   nvs.putString("ssid", wifiSsid);    // домашняя сеть — через веб-морду
   nvs.putString("wpass", wifiPass);
+  nvs.putString("apssid", apSsid);    // собственная сеть — через вкладку «Сеть»
+  nvs.putString("appass", apPass);
+  nvs.putString("mqhost", mqttHost);  // облако (MQTT) — через вкладку «Сеть»
+  nvs.putUShort("mqport", mqttPort);
+  nvs.putString("mquser", mqttUser);
+  nvs.putString("mqpass", mqttPass);
+  nvs.putString("mqdev", mqttDevId);
   nvs.end();
   sdSettingsBackup();                   // копия всех калибровок и настроек на карту
 }
@@ -441,12 +528,48 @@ void settingsLoad() {
   flowPulsesPerL = nvs.getFloat("ppl", flowPulsesPerL);
   if (nvs.getBytesLength("dsOff") == sizeof(dsOffset))
     nvs.getBytes("dsOff", dsOffset, sizeof(dsOffset));
+  if (nvs.getBytesLength("rtdOff") == sizeof(rtdOffset))
+    nvs.getBytes("rtdOff", rtdOffset, sizeof(rtdOffset));
   wifiSsid = nvs.getString("ssid", "");
   wifiPass = nvs.getString("wpass", "");
+  apSsid = nvs.getString("apssid", apSsid);
+  apPass = nvs.getString("appass", apPass);
+  mqttHost = nvs.getString("mqhost", mqttHost);
+  mqttPort = nvs.getUShort("mqport", mqttPort);
+  mqttUser = nvs.getString("mquser", mqttUser);
+  mqttPass = nvs.getString("mqpass", mqttPass);
+  mqttDevId = nvs.getString("mqdev", mqttDevId);
   nvs.end();
 }
 
 // ---------- SD: копия настроек и калибровок (/settings.cfg) ----------
+// Пароли (Wi-Fi и MQTT) пишутся НЕ в открытом виде, а обфусцированными:
+// XOR с ключом из eFuse MAC устройства + hex-кодирование (ключи *X).
+// Это НЕ шифрование, но карта, отданная/потерянная отдельно от автоматики,
+// больше не раскрывает пароли; при переносе карты на другое устройство
+// пароли не восстановятся (привязка к железу) — их нужно ввести заново.
+String pwObf(const String& s) {
+  uint64_t mac = ESP.getEfuseMac();
+  const uint8_t* key = (const uint8_t*)&mac;
+  String out; char b[3];
+  for (unsigned int i = 0; i < s.length(); i++) {
+    snprintf(b, sizeof(b), "%02x", (uint8_t)(s[i] ^ key[i % 6]));
+    out += b;
+  }
+  return out;
+}
+
+String pwDeobf(const String& hex) {
+  uint64_t mac = ESP.getEfuseMac();
+  const uint8_t* key = (const uint8_t*)&mac;
+  String out;
+  for (unsigned int i = 0; i + 1 < hex.length(); i += 2) {
+    uint8_t c = (uint8_t)strtol(hex.substring(i, i + 2).c_str(), nullptr, 16);
+    out += (char)(c ^ key[(i / 2) % 6]);
+  }
+  return out;
+}
+
 void sdSettingsBackup() {
   if (!sdOk) return;
   File f = SD.open("/settings.cfg", FILE_WRITE);
@@ -458,8 +581,16 @@ void sdSettingsBackup() {
   f.printf("wTMax=%.2f\nwTMin=%.2f\n", wTMax, wTMin);
   f.printf("wMax=%.1f\nhMax=%.1f\nbMax=%.1f\n", waterValveMax, headsValveMax, bodyValveMax);
   f.printf("ppl=%.1f\n", flowPulsesPerL);
-  for (int i = 0; i < 6; i++) f.printf("dsOff%d=%.3f\n", i, dsOffset[i]);
-  f.printf("ssid=%s\nwpass=%s\n", wifiSsid.c_str(), wifiPass.c_str());
+  // dso0..dso3 — смещения DS18B20 в новом порядке (ТСА, куб, вода вых.1/2);
+  // старые ключи dsOff0..5 (6 датчиков, прежний порядок) намеренно НЕ читаются
+  for (int i = 0; i < DS_COUNT; i++) f.printf("dso%d=%.3f\n", i, dsOffset[i]);
+  f.printf("rtdOff0=%.3f\nrtdOff1=%.3f\n", rtdOffset[0], rtdOffset[1]);
+  f.printf("ssid=%s\n", wifiSsid.c_str());   // пароли — обфусцированные ключи *X ниже
+  f.printf("wpassX=%s\n", pwObf(wifiPass).c_str());
+  f.printf("apssid=%s\n", apSsid.c_str());
+  f.printf("appassX=%s\n", pwObf(apPass).c_str());
+  f.printf("mqhost=%s\nmqport=%d\nmquser=%s\n", mqttHost.c_str(), mqttPort, mqttUser.c_str());
+  f.printf("mqpassX=%s\nmqdev=%s\n", pwObf(mqttPass).c_str(), mqttDevId.c_str());
   f.close();
 }
 
@@ -488,12 +619,21 @@ void sdSettingsRestore() {              // файл на карте перекр
     else if (k == "bMax")   bodyValveMax = val;
     else if (k == "ppl")    flowPulsesPerL = val;
     else if (k == "ssid")   wifiSsid = v;
-    else if (k == "wpass")  wifiPass = v;
-    else if (k.startsWith("dsOff") && k.length() > 5) {
-      int i = k.substring(5).toInt();
-      if (i >= 0 && i < 6) { dsOffset[i] = val; }
+    else if (k == "wpassX") wifiPass = pwDeobf(v);      // обфусцированные пароли (*X);
+    else if (k == "appassX") apPass = pwDeobf(v);       // старые открытые wpass/appass/mqpass
+    else if (k == "mqpassX") mqttPass = pwDeobf(v);     // намеренно НЕ читаются
+    else if (k == "apssid") apSsid = v;
+    else if (k == "mqhost") mqttHost = v;
+    else if (k == "mqport") mqttPort = (uint16_t)v.toInt();
+    else if (k == "mquser") mqttUser = v;
+    else if (k == "mqdev")  mqttDevId = v;
+    else if (k.startsWith("dso") && k.length() > 3) {
+      int i = k.substring(3).toInt();
+      if (i >= 0 && i < DS_COUNT) { dsOffset[i] = val; }
       else continue;
     }
+    else if (k == "rtdOff0") rtdOffset[0] = val;
+    else if (k == "rtdOff1") rtdOffset[1] = val;
     else continue;
     restored++;
   }
@@ -506,14 +646,18 @@ void sdSettingsRestore() {              // файл на карте перекр
 void handleCmd(const String& c) {
   webLogAdd("Команда: " + c);
   if (c == "razgon") { alarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW);
+    rectProcessReset();                 // рестарт: с разгона/стабилизации, не с тела
     setPowerMode(true); running = true; processStartMs = millis(); energyAtStart = energyKwh;
     waterLitres = 0; }
   else if (c == "pause") { rm2mPause(true); }
   else if (c == "start") { alarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW); running = true;
+    rectProcessReset();                 // рестарт: с разгона/стабилизации, не с тела
     rm2mPause(false); processStartMs = millis(); energyAtStart = energyKwh; waterLitres = 0;
     webLogAdd("Старт процесса"); }
   else if (c == "stop") { digitalWrite(PIN_BUZZER, LOW); alarm = false; alarmMsg = "";
+    leak1 = false;                        // тревога протечки снята оператором (лента должна быть сухой)
     processFinish(); }                    // итог (время, кВт·ч, литры) в журнал
+  else if (c == "estop") emergencyStop("Аварийный стоп");   // доступен и из облака
   // --- отбор ---
   else if (c == "sel_heads")  selectionStart(SEL_HEADS);   // узел №1 — головы основные
   else if (c == "sel_body")   selectionStart(SEL_BODY);    // узел №2 — тело
@@ -541,7 +685,9 @@ void handleCmd(const String& c) {
 void uiUpdateFromGithub() {
   webLogAdd("Обновление морды с GitHub...");
   WiFiClientSecure sec;
-  sec.setInsecure();                     // самоподписанный сертификат GitHub CDN не проверяем
+  // Проверка цепочки TLS по корневым CA (ISRG Root X1/X2, Let's Encrypt — см. certs.h).
+  // setInsecure() убран: GitHub CDN отдавал контент без проверки сервера (MITM-риск).
+  sec.setCACert(TLS_CA_PEM);
   HTTPClient http;
   if (!http.begin(sec, UI_GITHUB_URL)) { webLogAdd("HTTP begin failed"); return; }
   http.setTimeout(15000);
@@ -569,6 +715,66 @@ void uiUpdateFromGithub() {
   }
 }
 
+// ---------- Облако (MQTT): телеметрия и ограниченные команды из интернета ----------
+// Устройство подключается к брокеру ТОЛЬКО из домашней сети (STA). Из облака
+// принимаются только: «estop» (аварийный стоп) и управление клапаном воды —
+// процесс идёт по настройкам, заданным на устройстве в домашней сети.
+WiFiClientSecure mqttSecure;
+PubSubClient mqtt(mqttSecure);
+
+// База тем по правилам Clusterfly: <логин>/avtomatika/<id> (префикс логина обязателен)
+String mqttTopicBase() {
+  return mqttUser + "/" + MQTT_TOPIC_BASE + "/" + mqttDevId;
+}
+
+void mqttCallback(char* topic, byte* payload, unsigned int len) {
+  String t = String(topic), p;
+  for (unsigned int i = 0; i < len; i++) p += (char)payload[i];
+  String base = mqttTopicBase() + "/cmd/";
+  if (!t.startsWith(base)) return;
+  String cmd = t.substring(base.length());
+  webLogAdd("Команда из облака: " + cmd);
+  if (cmd == "estop")        emergencyStop("Аварийный стоп (из интернета)");
+  else if (cmd == "water_on")  { wMode = W_MAN_ON;  webLogAdd("Вода: ВКЛ (облако)"); }
+  else if (cmd == "water_off") { wMode = W_MAN_OFF; webLogAdd("Вода: ВЫКЛ (облако)"); }
+  else if (cmd == "water_auto"){ wMode = W_AUTO;    webLogAdd("Вода: АВТО (облако)"); }
+  else webLogAdd("Из облака команда не принята (запрещено): " + cmd);
+}
+
+void mqttConnect() {                    // вызывается из loop при неудаче (не чаще 5 с)
+  if (!staConnected || !mqttHost.length()) return;
+  // TLS с проверкой корневых CA (certs.h) вместо setInsecure() — защита от MITM:
+  // брокер Clusterfly использует цепочку Let's Encrypt (ISRG Root X2/X1).
+  mqttSecure.setCACert(TLS_CA_PEM);
+  mqtt.setServer(mqttHost.c_str(), mqttPort);
+  mqtt.setCallback(mqttCallback);
+  // Уникальный ClientID на устройство (правило Clusterfly): user_XXXX_avtomatika_<id>-<mac>
+  String cid = mqttUser + "_avtomatika_" + mqttDevId + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+  mqttOk = mqtt.connect(cid.c_str(), mqttUser.c_str(), mqttPass.c_str());
+  if (mqttOk) {
+    mqtt.subscribe((mqttTopicBase() + "/cmd/+").c_str());
+    webLogAdd("Облако (MQTT): подключено к " + mqttHost + ", id=" + mqttDevId);
+  } else webLogAdd("Облако (MQTT): не подключился (" + String(mqtt.state()) + ")");
+}
+
+void mqttTelemetry() {                  // компактный статус в облако раз в 2 с
+  if (!mqttOk || !mqtt.connected()) return;
+  String s = "{\"cube\":" + String(tCube, 1) + ",\"tsarga\":" + String(tTsarga, 2) +
+    ",\"steam\":" + String(tSteam, 2) + ",\"tca\":" + String(tTca, 1) +
+    ",\"water1\":" + String(tWater1, 1) + ",\"water2\":" + String(tWater2, 1) +
+    ",\"press\":" + String(pressureKpa, 1) + ",\"flow\":" + String(flowLmin, 2) +
+    ",\"power\":" + String(pzemOk ? powerW : 0.0f, 0) +
+    ",\"energy\":" + String(pzemOk ? energyKwh : 0.0f, 2) +
+    ",\"pzem\":" + String(pzemOk ? "true" : "false") +
+    ",\"running\":" + String(running ? "true" : "false") +
+    ",\"alarm\":" + String(alarm ? "true" : "false") +
+    ",\"alarmMsg\":\"" + alarmMsg + "\"" +
+    ",\"leak1\":" + String(leak1 ? "true" : "false") +
+    ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
+    ",\"time\":\"" + rtcNowStr() + "\"}";
+  mqtt.publish((mqttTopicBase() + "/telemetry").c_str(), s.c_str());
+}
+
 void webSetup() {
   // ---------- Запрос обновления морды с GitHub (POST /api/ui_update) ----------
   // Само скачивание выполняется в loop() по флагу — веб-сервер не блокируется.
@@ -576,17 +782,35 @@ void webSetup() {
     if (sdOk && staConnected) { uiUpdReq = true; r->send(200, "text/plain", "started"); }
     else r->send(400, "text/plain", sdOk ? "нужна домашняя сеть" : "SD-карта не найдена");
   });
+
+  // Настройки облака (MQTT): POST /api/mqtt (host, port, user, pass, dev) + перезагрузка
+  server.on("/api/mqtt", HTTP_POST, [](AsyncWebServerRequest* r) {
+    mqttHost = r->hasParam("host", true) ? r->getParam("host", true)->value() : "";
+    if (r->hasParam("port", true)) mqttPort = r->getParam("port", true)->value().toInt();
+    if (!mqttPort) mqttPort = MQTT_DEFAULT_PORT;
+    mqttUser = r->hasParam("user", true) ? r->getParam("user", true)->value() : "";
+    // пароль брокера: пустое поле = оставить прежний (не затирать при смене host)
+    if (r->hasParam("pass", true) && r->getParam("pass", true)->value().length())
+      mqttPass = r->getParam("pass", true)->value();
+    if (r->hasParam("dev", true) && r->getParam("dev", true)->value().length())
+      mqttDevId = r->getParam("dev", true)->value();
+    settingsSave();                    // NVS + копия на SD (/settings.cfg)
+    webLogAdd("Настройки облака (MQTT) сохранены, перезагрузка...");
+    r->send(200, "text/plain", "ok");
+    delay(500);
+    ESP.restart();
+  });
   // ---------- Точка доступа: поднимается ВСЕГДА ----------
   // Автоматика сама раздаёт сеть «Avtomatika-RC»: подключаешься к ней
   // с телефона/ноутбука и открываешь http://192.168.4.1
   WiFi.mode(WIFI_AP_STA);
-  WiFi.softAP(WIFI_AP_SSID, WIFI_AP_PASS);
-  Serial.print("AP \""); Serial.print(WIFI_AP_SSID); Serial.print("\" поднят, IP: ");
+  WiFi.softAP(apSsid.c_str(), apPass.c_str());
+  Serial.print("AP \""); Serial.print(apSsid); Serial.print("\" поднят, IP: ");
   Serial.println(WiFi.softAPIP());
-  webLogAdd(String("Сеть AP: ") + WIFI_AP_SSID + ", http://" + WiFi.softAPIP().toString());
+  webLogAdd(String("Сеть AP: ") + apSsid + ", http://" + WiFi.softAPIP().toString());
 
   // ---------- Домашняя сеть (STA): подключение для удалённого управления ----------
-  // Учётные данные задаются во вкладке «Калибровка» веб-морды, хранятся в NVS и на SD.
+  // Учётные данные задаются во вкладке «Сеть» веб-морды, хранятся в NVS и на SD.
   staConnected = false;
   if (wifiSsid.length()) {
     Serial.print("STA: подключение к \""); Serial.print(wifiSsid); Serial.print("\" ");
@@ -604,7 +828,7 @@ void webSetup() {
       webLogAdd("Домашняя сеть \"" + wifiSsid + "\": не подключилась (работает AP)");
     }
   } else {
-    webLogAdd("Домашняя сеть не задана — доступ через AP \"Avtomatika-RC\"");
+    webLogAdd("Домашняя сеть не задана — доступ через AP \"" + apSsid + "\"");
   }
 
   // ---------- mDNS: http://avtomatika.local в домашней сети ----------
@@ -618,17 +842,34 @@ void webSetup() {
     else r->send_P(200, "text/html", WEB_PAGE);
   });
 
-  // Сохранение домашней сети из веб-морды: POST /api/wifi (ssid, pass) + перезагрузка
+  // Сеть из веб-морды (вкладка «Сеть»): POST /api/wifi + перезагрузка.
+  // ssid/pass — домашняя сеть; apssid/appass — собственная сеть автоматики (пароль от 8 символов).
   server.on("/api/wifi", HTTP_POST, [](AsyncWebServerRequest* r) {
-    if (r->hasParam("ssid", true) && r->getParam("ssid", true)->value().length()) {
+    bool upd = false;
+    if (r->hasParam("ssid", true)) {                       // домашняя сеть (ssid обязателен)
+      if (!r->getParam("ssid", true)->value().length()) { r->send(400, "text/plain", "ssid required"); return; }
       wifiSsid = r->getParam("ssid", true)->value();
-      wifiPass = r->hasParam("pass", true) ? r->getParam("pass", true)->value() : "";
+      // пароль: пустое поле = оставить прежний (морда пароли из /api/status не получает)
+      if (r->hasParam("pass", true) && r->getParam("pass", true)->value().length())
+        wifiPass = r->getParam("pass", true)->value();
+      upd = true;
+    }
+    if (r->hasParam("apssid", true)) {                     // собственная сеть (пароль от 8 символов)
+      String s = r->getParam("apssid", true)->value();
+      String p = r->hasParam("appass", true) ? r->getParam("appass", true)->value() : "";
+      if (!s.length() || (p.length() && p.length() < 8)) { r->send(400, "text/plain", "AP: ssid и пароль от 8 символов"); return; }
+      apSsid = s;
+      if (p.length()) apPass = p;        // пустое поле = оставить прежний пароль AP
+      upd = true;
+    }
+    if (upd) {
       settingsSave();                  // NVS + копия на SD (/settings.cfg)
-      webLogAdd("Wi-Fi сохранён: \"" + wifiSsid + "\", перезагрузка...");
+      webLogAdd("Сеть сохранена: AP \"" + apSsid + "\"" +
+                (wifiSsid.length() ? ", дом. сеть \"" + wifiSsid + "\"" : "") + ", перезагрузка...");
       r->send(200, "text/plain", "ok");
       delay(500);
       ESP.restart();                   // Wi-Fi применяется при перезапуске
-    } else r->send(400, "text/plain", "ssid required");
+    } else r->send(400, "text/plain", "nothing to save");
   });
   server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest* r) {
     String s = "{\"cube\":" + String(tCube, 1) + ",\"tsarga\":" + String(tTsarga, 2) +
@@ -636,7 +877,9 @@ void webSetup() {
       ",\"tca\":" + String(tTca, 1) +
       ",\"water1\":" + String(tWater1, 1) + ",\"water2\":" + String(tWater2, 1) +
       ",\"flow\":" + String(flowLmin, 2) + ",\"press\":" + String(pressureKpa, 1) +
-      ",\"power\":" + String(powerW, 0) + ",\"energy\":" + String(energyKwh, 2) +
+      ",\"power\":" + String(pzemOk ? powerW : 0.0f, 0) +
+      ",\"energy\":" + String(pzemOk ? energyKwh : 0.0f, 2) +
+      ",\"pzem\":" + String(pzemOk ? "true" : "false") +
       ",\"volW\":" + String(waterLitres, 1) +
       ",\"sel\":" + String(selectionRate, 0) +
       ",\"time\":\"" + rtcNowStr() + "\"" +
@@ -644,7 +887,19 @@ void webSetup() {
       ",\"wifi\":\"" + String(staConnected ? "ap+sta" : "ap") + "\"" +
       ",\"ip\":\"" + String(staConnected ? WiFi.localIP().toString()
                                          : WiFi.softAPIP().toString()) + "\"" +
-      ",\"ap\":\"" + WIFI_AP_SSID + "\"" +
+      ",\"ap\":\"" + apSsid + "\"" +
+      // облако (MQTT): подключён ли брокер и его настройки для вкладки «Сеть».
+      // ВАЖНО: пароли (mqPass/apPass/staPass) НАМЕРЕННО не отдаются — /api/status
+      // читает ЛЮБОЙ, подключившийся к сети автоматики. Пустое поле пароля в
+      // веб-морде теперь означает «оставить прежний» (обрабатывается в /api/wifi и /api/mqtt).
+      ",\"mqtt\":" + String(mqttOk && mqtt.connected() ? "true" : "false") +
+      ",\"mqHost\":\"" + mqttHost + "\",\"mqPort\":" + String(mqttPort) +
+      ",\"mqUser\":\"" + mqttUser + "\"" +
+      ",\"mqDev\":\"" + mqttDevId + "\"" +
+      ",\"apIp\":\"" + WiFi.softAPIP().toString() + "\"" +
+      ",\"apSsid\":\"" + apSsid + "\"" +
+      ",\"staSsid\":\"" + wifiSsid + "\"" +
+      ",\"rssi\":" + String(staConnected ? WiFi.RSSI() : 0) +
       ",\"sd\":" + String(sdOk ? "true" : "false") +
       ",\"ui\":\"" + String(sdOk && SD.exists("/www/index.html") ? "sd" : "flash") + "\"" +
       ",\"razgon\":" + String(razgonOn ? "true" : "false") +
@@ -671,9 +926,12 @@ void webSetup() {
       ",\"ppl\":" + String(flowPulsesPerL, 0) +
       ",\"wMax\":" + String(waterValveMax, 0) +
       ",\"hMax\":" + String(headsValveMax, 0) + ",\"bMax\":" + String(bodyValveMax, 0) +
-      ",\"alarmMsg\":\"" + alarmMsg + "\",\"dsOff\":[" +
-      String(dsOffset[0],1)+","+String(dsOffset[1],1)+","+String(dsOffset[2],1)+","+
-      String(dsOffset[3],1)+","+String(dsOffset[4],1)+","+String(dsOffset[5],1)+"]" +
+      ",\"alarmMsg\":\"" + alarmMsg + "\",\"leak1\":" + String(leak1 ? "true" : "false") + ",\"dsOff\":[" +
+      String(dsOffset[0],1)+","+String(dsOffset[1],1)+","+
+      String(dsOffset[2],1)+","+String(dsOffset[3],1)+"]" +
+      ",\"rtd\":" + String(rtdOk ? "true" : "false") +
+      ",\"rtdFault\":" + String(rtdFault) +
+      ",\"rtdOff\":[" + String(rtdOffset[0],1) + "," + String(rtdOffset[1],1) + "]" +
       ",\"log\":[";
     for (int i = 0; i < 40; i++) {
       const String& line = webLog[(webLogIdx + i) % 40];
@@ -713,13 +971,26 @@ void webSetup() {
     settingsSave();
     r->send(200, "text/plain", "ok");
   });
-  // Смещения DS18B20: /api/set_ds?o0=..&o5=.. (веб-морда: «Смещения DS18B20, °C»)
+  // Смещения DS18B20: /api/set_ds?o0=..&o3=.. (веб-морда: «Смещения DS18B20, °C»;
+  // порядок: o0 — ТСА, o1 — куб, o2 — вода вых.1, o3 — вода вых.2)
   server.on("/api/set_ds", HTTP_POST, [](AsyncWebServerRequest* r) {
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < DS_COUNT; i++) {
       String k = "o" + String(i);
       if (r->hasParam(k)) {
         float x = r->getParam(k)->value().toFloat();
         if (x >= -5 && x <= 5) dsOffset[i] = x;
+      }
+    }
+    settingsSave();
+    r->send(200, "text/plain", "ok");
+  });
+  // Смещения PT1000: /api/set_rtd?o0=..&o1=.. (веб-морда: «Смещения PT1000, °C»)
+  server.on("/api/set_rtd", HTTP_POST, [](AsyncWebServerRequest* r) {
+    for (int i = 0; i < 2; i++) {
+      String k = "o" + String(i);
+      if (r->hasParam(k)) {
+        float x = r->getParam(k)->value().toFloat();
+        if (x >= -5 && x <= 5) rtdOffset[i] = x;
       }
     }
     settingsSave();
@@ -740,6 +1011,7 @@ void setup() {
   waterValveApply(false);               // НО-клапан воды: без питания = ОТКРЫТ (вода идёт)
   pinMode(PIN_BUZZER, OUTPUT);      digitalWrite(PIN_BUZZER, LOW);
   pinMode(PIN_BTN, INPUT_PULLUP);
+  pinMode(PIN_LEAK_1, INPUT);          // лента Aquatrack: ВНЕШНЯЯ подтяжка 100 кОм к 3,3 В (без внутренней)
 
   Wire.begin(OLED_SDA, OLED_SCL);
   oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
@@ -755,6 +1027,11 @@ void setup() {
 
   ds.begin();
   ds.setResolution(11);
+
+  // PT1000 (MAX31865) — царга верх/низ, 3-wire, общая SPI с SD-картой
+  rtdOk = rtdTs1.begin(MAX31865_3WIRE) && rtdTs2.begin(MAX31865_3WIRE);
+  if (rtdOk) webLogAdd("PT1000 (MAX31865): царга верх/низ подключены (3-wire)");
+  else webLogAdd("MAX31865 не ответил — царга 1/2 недоступны (резерва DS18B20 нет)");
 
   pinMode(PIN_WATER_FLOW, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_WATER_FLOW), flowIsr, RISING);
@@ -772,14 +1049,28 @@ void loop() {
   if (now - lastPzem >= 1000) { lastPzem = now; readPzem(); }
   readPressure();
   checkSafety();
+  readLeak();        // лента Aquatrack: вода на периметре -> emergencyStop (клапаны закрыть, воду открыть, РМ-2м пауза)
   waterProcess();    // клапан воды: термостат АВТО / ручные ВКЛ-закрыт / ВЫКЛ-открыт
   selectionDose();   // дозирование отбора: головы/пастеризация/тело + цели объёма
   if (!alarm && running) {
     rect_process();
   }
-  if (digitalRead(PIN_BTN) == LOW) {  // короткое нажатие: пауза отбора
+  // ---------- Кнопка Старт/Стоп: короткое нажатие = пауза отбора ----------
+  // Антидребезг таймером вместо delay(300): раньше loop() блокировался на 300 мс
+  // при каждом нажатии (дозирование и датчики в это время не тикали).
+  static uint32_t btnLast = 0;
+  if (digitalRead(PIN_BTN) == LOW && now - btnLast >= 300) {
+    btnLast = now;
     rm2mPause(!pauseOn);
-    delay(300);
   }
   if (now - lastLcd >= 500) { lastLcd = now; drawLcd(); }
+  // ---------- Облако (MQTT): поддержка связи + телеметрия ----------
+  if (staConnected && mqttHost.length()) {
+    if (now - lastMqttTry >= 5000) {   // пересоединение не чаще раза в 5 с
+      lastMqttTry = now;
+      if (!mqtt.connected()) mqttConnect();
+    }
+    mqtt.loop();
+    if (now - lastTelemetry >= MQTT_TELEMETRY_MS) { lastTelemetry = now; mqttTelemetry(); }
+  }
 }

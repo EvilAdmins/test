@@ -4,7 +4,7 @@
 // Дизайн и структура повторяют веб-морду avtomatika-ui:
 // вкладки «Процесс» / «Отбор и клапаны» / «Калибровка» / «Журнал».
 // Данные: GET /api/status (JSON). Команды: POST /api/cmd?c=<cmd>.
-// Настройки: POST /api/set?..., POST /api/set_ds?o0=..&o5=.. и POST /api/set_rtd?o0=..&o1=..
+// Настройки: POST /api/set?..., POST /api/set_ds?o0=..&o3=.. и POST /api/set_rtd?o0=..&o1=..
 // Сеть: вкладка «Сеть» — точка доступа + домашний Wi-Fi (POST /api/wifi).
 // =====================================================================
 
@@ -24,6 +24,7 @@ nav button.act{background:var(--acc);color:#111;font-weight:600}
 .card{background:var(--card);border-radius:10px;padding:10px 12px}
 .card .v{font-size:1.4rem;font-weight:700;color:var(--acc)}
 .card .l{font-size:.72rem;opacity:.7}
+.card.warn .v{color:var(--warn)}
 .panel{background:var(--card);border-radius:10px;padding:12px;margin-bottom:12px}
 .panel h2{font-size:1rem;margin-bottom:8px;color:var(--acc)}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
@@ -76,6 +77,7 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
   <div class="card"><div class="v" id="vPow">—</div><div class="l">Электр., Вт</div></div>
   <div class="card"><div class="v" id="vEn">—</div><div class="l">Электр., кВт·ч</div></div>
   <div class="card"><div class="v" id="vWL">—</div><div class="l">Расход воды, л</div></div>
+  <div class="card" id="cLeak"><div class="v" id="vLeak">—</div><div class="l">Протечка (периметр)</div></div>
   <div class="card"><div class="v" id="vFlow">—</div><div class="l">Вода, л/мин</div></div>
  </div>
  <div class="panel"><h2>Этапы</h2>
@@ -147,12 +149,12 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
  <div class="panel"><h2>Смещения DS18B20, °C</h2>
   <div class="row" id="calDs"></div>
   <button class="cmd" id="calDsSave" style="margin-top:8px">Сохранить</button>
-  <p class="note">Сравни с эталонным термометром и введи поправку (−5…+5). «Царга 1» и «Царга 2» — резервные датчики, активны при ошибке PT1000 (см. ниже).</p>
+  <p class="note">Сравни с эталонным термометром и введи поправку (−5…+5). На шине 4 датчика: ТСА, Куб, Вода вых.1, Вода вых.2. Точки «Царга 1 (верх)» и «Царга 2 (низ)» измеряются только PT1000 (см. ниже).</p>
  </div>
  <div class="panel"><h2>Смещения PT1000 (MAX31865), °C</h2>
   <div class="row" id="calRtd"></div>
   <button class="cmd" id="calRtdSave" style="margin-top:8px">Сохранить</button>
-  <p class="note">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж. стали через MAX31865 (3-wire, опорный резистор 4300 Ом). Это основные датчики этих точек; при ошибке датчика прошивка автоматически подставляет DS18B20. Поправка −5…+5, хранится в NVS+SD.</p>
+  <p class="note">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж. стали через MAX31865 (3-wire, опорный резистор 4300 Ом). Это основные и единственные датчики этих точек — резервных DS18B20 на царге нет. Поправка −5…+5, хранится в NVS+SD.</p>
  </div>
  <div class="panel"><h2>Счетчик расхода воды</h2>
   <div class="row"><label>Импульсов на литр (YF-S201) <input id="calFlow" type="number" style="width:80px"></label>
@@ -207,8 +209,10 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
   </div>
   <p class="note">Сейчас: <b id="mqNow">—</b>. Брокер Clusterfly: устройство — SSL-порт 9992,
   морда с GitHub Pages — wss://srv2.clusterfly.ru:9994, логин/пароль — из личного кабинета.
+  Пароль из устройства НЕ возвращается (защита API): пустое поле = оставить прежний.
   Темы начинаются с логина: user_XXXX/avtomatika/&lt;id&gt;/telemetry и .../cmd/
-  (префикс обязателен по правилам сервиса). Настройки хранятся в памяти и копируются на SD-карту.</p>
+  (префикс обязателен по правилам сервиса). Настройки хранятся в памяти и копируются на SD-карту
+  (пароль на карте — в обфусцированном виде).</p>
  </div>
  <div class="panel"><h2>Состояние сети</h2>
   <div class="row">
@@ -227,7 +231,8 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
    <button class="cmd" id="apSave">Сохранить и перезагрузить</button>
   </div>
   <p class="note">Сеть автоматики раздаётся всегда; подключаешься к ней с телефона/ноутбука
-  и открываешь http://192.168.4.1. Пароль — от 8 символов (WPA2). Новые значения применяются
+  и открываешь http://192.168.4.1. Пароль — от 8 символов (WPA2); из устройства он НЕ
+  возвращается (пустое поле = оставить прежний). Новые значения применяются
   после перезагрузки, хранятся в памяти и копируются на SD-карту.</p>
  </div>
  <div class="panel"><h2>Домашняя Wi-Fi сеть (удалённое управление)</h2>
@@ -237,7 +242,8 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
    <button class="cmd" id="wfSave">Сохранить и перезагрузить</button>
   </div>
   <p class="note">Сейчас: <b id="wfNow">—</b>. Домашняя сеть подключается дополнительно (не мешает
-  собственной сети автоматики). Учётные данные хранятся в памяти и копируются на SD-карту.</p>
+  собственной сети автоматики). Пароль из устройства НЕ возвращается (пустое поле = оставить
+  прежний). Учётные данные хранятся в памяти и копируются на SD-карту.</p>
  </div>
  <div class="panel"><h2>Веб-морда</h2>
   <div class="row">
@@ -259,7 +265,7 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
 const $=id=>document.getElementById(id);
 const f1=x=>isFinite(x)?x.toFixed(1):"—";
 let ST={},filled=false,filled2=false,dsInit=false,rtdInit=false;
-const dsOff=[0,0,0,0,0,0];
+const dsOff=[0,0,0,0];   // порядок: ТСА, куб, вода вых.1, вода вых.2
 const rtdOff=[0,0];
 
 // --- вкладки ---
@@ -269,8 +275,8 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
  ["ov","valves","cal","net","log"].forEach(t=>$("t-"+t).hidden=t!==b.dataset.t);
 });
 
-// --- смещения DS18B20 ---
-const DSN=["Куб","Царга 1","Царга 2","ТСА","Вода 1","Вода 2"];
+// --- смещения DS18B20 (4 шт.: ТСА, куб, вода вых.1, вода вых.2) ---
+const DSN=["ТСА","Куб","Вода вых.1","Вода вых.2"];
 function drawDs(){const c=$("calDs");c.innerHTML="";
  DSN.forEach((n,i)=>{const l=document.createElement("label");l.textContent=n+" ";
   const inp=document.createElement("input");inp.type="number";inp.step="0.1";
@@ -315,13 +321,16 @@ $("apSave").onclick=()=>{
  const s=$("apSsid").value,p=$("apPass").value;
  if(!s){alert("Введите имя сети автоматики");return;}
  if(p.length&&p.length<8){alert("Пароль точки доступа — минимум 8 символов");return;}
- fetch("/api/wifi",{method:"POST",body:new URLSearchParams({apssid:s,appass:p})})
+ // пароль отправляем только если введён: пустое поле = оставить прежний
+ const q={apssid:s};if(p)q.appass=p;
+ fetch("/api/wifi",{method:"POST",body:new URLSearchParams(q)})
  .then(r=>{ if(r.ok){alert("Сеть автоматики сохранена. Автоматика перезагружается — через ~30 секунд подключитесь к новой сети.");}
    else alert("Ошибка сохранения"); });
 };
 $("wfSave").onclick=()=>{
  if(!$("wfSsid").value){alert("Введите SSID домашней сети");return;}
- fetch("/api/wifi",{method:"POST",body:new URLSearchParams({ssid:$("wfSsid").value,pass:$("wfPass").value})})
+ const q={ssid:$("wfSsid").value};if($("wfPass").value)q.pass=$("wfPass").value; // пусто = прежний пароль
+ fetch("/api/wifi",{method:"POST",body:new URLSearchParams(q)})
  .then(r=>{ if(r.ok){alert("Wi-Fi сохранён. Автоматика перезагружается — подключитесь к её сети через ~30 секунд.");}
    else alert("Ошибка сохранения Wi-Fi"); });
 };
@@ -344,14 +353,19 @@ document.querySelectorAll('input[name="src"]').forEach(x=>x.onchange=()=>{
 });
 applySrc();
 // --- облако (MQTT): встроенная морда сама подключается к брокеру в режиме «Облако» ---
-// Данные брокера берутся из /api/status (введены во вкладке «Сеть» на устройстве).
-let mqDev=null;
+// Адрес/логин берутся из /api/status (введены во вкладке «Сеть» на устройстве).
+// Пароль брокера из /api/status НЕ приходит (защита API) — оператор вводит его
+// один раз; хранится в sessionStorage браузера до закрытия вкладки.
+let mqDev=null,mqDevPass=sessionStorage.getItem("mqPass")||"";
 function mqDevConnect(){
  if(typeof mqtt==="undefined"){alert("Не загрузилась библиотека mqtt.js (нужен интернет на этом устройстве)");return;}
  if(!ST.mqHost){alert("Сначала задайте брокер выше («Облако (MQTT-брокер)») и сохраните");return;}
+ if(!mqDevPass){mqDevPass=prompt("Пароль MQTT-брокера (из личного кабинета Clusterfly):")||"";
+  if(mqDevPass)sessionStorage.setItem("mqPass",mqDevPass);
+  if(!mqDevPass){logAdd("Облако: без пароля брокера подключение невозможно");return;}}
  if(mqDev)mqDev.end(true);
  mqDev=mqtt.connect("wss://"+ST.mqHost+":"+(ST.mqPort||9994)+"/mqtt",
-  {username:ST.mqUser||undefined,password:ST.mqPass||undefined,
+  {username:ST.mqUser||undefined,password:mqDevPass||undefined,
    clientId:(ST.mqUser||"user")+"_avtomatika_ui_"+Math.random().toString(16).slice(2),reconnectPeriod:5000});
  mqDev.on("connect",()=>{logAdd("Облако: морда подключена к "+ST.mqHost);
   mqDev.subscribe((ST.mqUser||"user")+"/avtomatika/"+(ST.mqDev||"kolonna1")+"/telemetry");});
@@ -370,10 +384,12 @@ function mqDevSend(cmd){                // true — команда ушла в �
   logAdd("Облако не подключено — команда не отправлена");
  return false;}
 // --- облако (MQTT): сохранение настроек брокера (POST /api/mqtt + перезагрузка) ---
+// пароль отправляется только если введён (пустое поле = оставить прежний)
 $("mqSave").onclick=()=>{
- fetch("/api/mqtt",{method:"POST",body:new URLSearchParams({
-  host:$("mqHost").value,port:$("mqPort").value||9992,dev:$("mqDev").value||"kolonna1",
-  user:$("mqUser").value,pass:$("mqPass").value})})
+ const q={host:$("mqHost").value,port:$("mqPort").value||9992,dev:$("mqDev").value||"kolonna1",
+  user:$("mqUser").value};
+ if($("mqPass").value)q.pass=$("mqPass").value;
+ fetch("/api/mqtt",{method:"POST",body:new URLSearchParams(q)})
  .then(r=>{ if(r.ok)alert("Настройки облака сохранены. Автоматика перезагружается (~30 секунд).");
    else alert("Ошибка сохранения настроек MQTT"); });
 };
@@ -395,9 +411,13 @@ function render(){
  $("vCube").textContent=fmt(ST.cube);$("vTs1").textContent=fmt(ST.tsarga);
  $("vTs2").textContent=fmt(ST.steam);$("vTca").textContent=fmt(ST.tca);
  $("vW1").textContent=fmt(ST.water1);$("vW2").textContent=fmt(ST.water2);
- $("vP").textContent=f1(ST.press);$("vPow").textContent=Math.round(ST.power||0);
+ $("vP").textContent=f1(ST.press);
+ $("vPow").textContent=ST.pzem===false?"нет связи":Math.round(ST.power||0);
  $("vEn").textContent=(ST.energy||0).toFixed(2);$("vWL").textContent=f1(ST.volW);
  $("vFlow").textContent=f1(ST.flow);
+ // протечка (лента Aquatrack, периметр основания, GPIO14)
+ $("vLeak").textContent=ST.leak1===undefined?"—":(ST.leak1?"ВОДА!":"сухо");
+ $("cLeak").className="card"+(ST.leak1?" warn":"");
  $("stRaz").textContent=ST.razgon?"ВКЛ":"выкл";$("stPau").textContent=ST.pause?"ВКЛ":"выкл";
  $("selPh").textContent=ST.selPhase=="HEADS"?"Головы":ST.selPhase=="BODY"?"Тело":"—";
  // отбор: три строки (основные головы / пастеризация / тело)
@@ -428,10 +448,11 @@ function render(){
  $("wCtlT").textContent=f1(Math.max(ST.water1||0,ST.water2||0));
  $("wCtlState").textContent=ST.wPower?"ВКЛ — клапан ЗАКРЫТ":"ВЫКЛ — клапан ОТКРЫТ";
  $("wCtlState").style.color=ST.wPower?"var(--warn)":"var(--ok)";
- // настройки — заполняются один раз (дальше их правит оператор)
+ // настройки — заполняются один раз (дальше их правит оператор).
+ // Пароли не предзаполняются: устройство их не отдаёт (пустое поле = оставить прежний)
  if(!filled&&ST.apSsid!==undefined){
-  $("apSsid").value=ST.apSsid;$("apPass").value=ST.apPass||"";
-  $("wfSsid").value=ST.staSsid||"";$("wfPass").value=ST.staPass||"";
+  $("apSsid").value=ST.apSsid;
+  $("wfSsid").value=ST.staSsid||"";
   filled=true;}
  if(!filled2&&ST.hRate!==undefined){
   $("dPer").value=ST.period||10;$("dH").value=ST.hRate;$("dHP").value=ST.pRate||50;
@@ -441,7 +462,7 @@ function render(){
   $("wTMax").value=ST.wTMax||26;$("wTMin").value=ST.wTMin||24;
   filled=true;}
  // смещения DS18B20 — из NVS контроллера, один раз
- if(!dsInit&&ST.dsOff){for(let i=0;i<6;i++)dsOff[i]=ST.dsOff[i]||0;drawDs();dsInit=true;}
+ if(!dsInit&&ST.dsOff){for(let i=0;i<4;i++)dsOff[i]=ST.dsOff[i]||0;drawDs();dsInit=true;}
  // смещения PT1000 (MAX31865) — из NVS контроллера, один раз
  if(!rtdInit&&ST.rtdOff){for(let i=0;i<2;i++)rtdOff[i]=ST.rtdOff[i]||0;drawRtd();rtdInit=true;}
  $("calFlowV").textContent=f1(ST.flow);$("calPv").textContent=f1(ST.press);

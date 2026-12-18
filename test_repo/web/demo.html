@@ -64,9 +64,9 @@ canvas{width:100%;height:150px;display:block}
 <section id="t-ov">
  <div class="grid">
   <div class="card"><div class="v" id="vCube">—</div><div class="l">Куб, °C</div></div>
-  <div class="card"><div class="v" id="vTsar">—</div><div class="l">Царга, °C</div></div>
+  <div class="card"><div class="v" id="vTsar">—</div><div class="l">Царга 1 (верх), °C</div></div>
   <div class="card"><div class="v" id="vTca">—</div><div class="l">ТСА, °C</div></div>
-  <div class="card"><div class="v" id="vSteam">—</div><div class="l">Пар, °C</div></div>
+  <div class="card"><div class="v" id="vSteam">—</div><div class="l">Царга 2 (низ), °C</div></div>
   <div class="card" id="cW1"><div class="v" id="vW1">—</div><div class="l">Вода вых.1, °C</div></div>
   <div class="card" id="cW2"><div class="v" id="vW2">—</div><div class="l">Вода вых.2, °C</div></div>
   <div class="card"><div class="v" id="vFlow">—</div><div class="l">Вода, л/мин</div></div>
@@ -242,8 +242,10 @@ const $=id=>document.getElementById(id);
 const f1=x=>x.toFixed(1);
 
 // ---------- Калибровка (localStorage) ----------
-const CAL=JSON.parse(localStorage.getItem("cal")||'{"ds":[0,0,0,0,0,0],"flow":450,"pz":0.33,"pk":100,"pw":1}');
-const DSN=["Куб","Царга","ТСА","Пар","Вода вых.1","Вода вых.2"];
+const CAL=JSON.parse(localStorage.getItem("cal")||'{"ds":[0,0,0,0],"rtd":[0,0],"flow":450,"pz":0.33,"pk":100,"pw":1}');
+// порядок DS18B20: ТСА, КУБ, Вода вых.1, Вода вых.2 (индексы o0..o3 в /api/set_ds);
+// «Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 (MAX31865), резервных DS18B20 нет
+const DSN=["ТСА","Куб","Вода вых.1","Вода вых.2"];
 const calDs=$("calDs");
 DSN.forEach((n,i)=>{const l=document.createElement("label");l.innerHTML=n+
  ` <input type="number" step="0.1" value="${CAL.ds[i]}" data-i="${i}" class="dsOff" style="width:65px">`;calDs.appendChild(l);});

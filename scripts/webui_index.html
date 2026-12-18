@@ -5,6 +5,14 @@
 <title>Автоматика — тестовый веб-интерфейс</title>
 <style>
 :root{--bg:#0f141a;--card:#1a212b;--fg:#e8edf4;--acc:#4fc3f7;--ok:#66bb6a;--warn:#ef5350;--brd:#2a3442}
+/* Режим «Облако»: на вкладках (кроме «Сеть») активны только аварийный стоп и клапан воды */
+body[data-src="cloud"] section:not(#t-net) button:not(.cloud-allow){opacity:.3;pointer-events:none}
+body[data-src="cloud"] section:not(#t-net) input:not(.cloud-allow){opacity:.4;pointer-events:none}
+
+/* Облако: на вкладке «Сеть» доступен только модуль «Источник управления» */
+body[data-src="cloud"] #t-net .panel:not(:first-of-type) button,
+body[data-src="cloud"] #t-net .panel:not(:first-of-type) input,
+body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;pointer-events:none}
 *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif}
 [hidden]{display:none!important}
 body{background:var(--bg);color:var(--fg);padding:10px;max-width:1080px;margin:0 auto;font-size:15px}
@@ -66,6 +74,7 @@ td:last-child,th:last-child{text-align:right}
  <button data-t="ov" class="act">Процесс</button>
  <button data-t="valves">Отбор и клапаны</button>
  <button data-t="cal">Калибровка</button>
+ <button data-t="net">Сеть</button>
  <button data-t="log">Журнал</button>
 </nav>
 
@@ -82,6 +91,7 @@ td:last-child,th:last-child{text-align:right}
   <div class="card"><div class="v" id="vPow">—</div><div class="l">Мощность, Вт</div></div>
   <div class="card"><div class="v" id="vEn">—</div><div class="l">Электр. кВт</div></div>
   <div class="card"><div class="v" id="vFlow">—</div><div class="l">Расход воды, л</div></div>
+  <div class="card" id="cLeak"><div class="v" id="vLeak">—</div><div class="l">Протечка (периметр)</div></div>
  </div>
  <div class="panel"><h2>Этапы</h2>
   <div class="steps">
@@ -103,11 +113,11 @@ td:last-child,th:last-child{text-align:right}
    <button class="cmd" id="qPause">Пауза отбора</button>
    <button class="cmd" id="qHeads">Головы</button>
    <button class="cmd" id="qBody">Тело</button>
-   <button class="cmd stop" id="qStop">Аварийный стоп</button>
+   <button class="cmd stop cloud-allow" id="qStop">Аварийный стоп</button>
    <div class="seg" id="waterSeg" role="radiogroup" aria-label="Клапан воды: АВТО / ВЫКЛ / ВКЛ">
-    <button data-w="auto" aria-checked="true">АВТО</button>
-    <button data-w="off" aria-checked="false">ВЫКЛ</button>
-    <button data-w="on" aria-checked="false">ВКЛ</button>
+    <button class="cloud-allow" data-w="auto" aria-checked="true">АВТО</button>
+    <button class="cloud-allow" data-w="off" aria-checked="false">ВЫКЛ</button>
+    <button class="cloud-allow" data-w="on" aria-checked="false">ВКЛ</button>
    </div>
    <span style="font-size:.85rem;opacity:.7;flex-basis:100%">Клапан воды (АВТО — ручной режим имеет приоритет)</span>
   </div>
@@ -196,7 +206,16 @@ td:last-child,th:last-child{text-align:right}
 <section id="t-cal" hidden>
  <div class="panel"><h2>Смещения DS18B20, °C</h2>
   <div class="row" id="calDs"></div>
-  <p style="font-size:.8rem;opacity:.7;margin-top:6px">Сравни с эталонным термометром и введи поправку (−5…+5).</p>
+  <p style="font-size:.8rem;opacity:.7;margin-top:6px">Сравни с эталонным термометром и введи поправку (−5…+5).
+  На шине 4 датчика: ТСА, Куб, Вода вых.1, Вода вых.2. Точки «Царга 1 (верх)» и «Царга 2 (низ)»
+  измеряются только PT1000 (см. ниже), резервных DS18B20 на царге нет.</p>
+ </div>
+ <div class="panel"><h2>Смещения PT1000 (MAX31865), °C</h2>
+  <div class="row" id="calRtd"></div>
+  <p style="font-size:.8rem;opacity:.7;margin-top:6px">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж.
+  стали через MAX31865 (3-wire, опорный резистор 4300 Ом). Это основные и единственные датчики этих точек —
+  резервных DS18B20 на царге нет; при ошибке MAX31865 показания «—» и предупреждение в журнале.
+  Поправка −5…+5, хранится в NVS+SD устройства.</p>
  </div>
  <div class="panel"><h2>Счетчик расхода воды</h2>
   <div class="row"><label>Импульсов на литр (YF-S201) <input id="calFlow" type="number" value="450" style="width:80px"></label>
@@ -241,17 +260,82 @@ td:last-child,th:last-child{text-align:right}
  <span id="calMsg" style="font-size:.85rem;color:var(--ok);margin-left:8px"></span>
 </section>
 
+<!-- ===== СЕТЬ ===== -->
+<section id="t-net" hidden>
+ <div class="panel"><h2>Источник управления</h2>
+  <div class="row">
+   <label><input type="radio" name="src" value="local"> Локально (IP куба)</label>
+   <label><input type="radio" name="src" value="cloud"> Облако (MQTT, из интернета)</label>
+  </div>
+  <p style="font-size:.8rem;opacity:.7;margin-top:8px">«Локально» — полное управление: автоматика
+  доступна в вашей сети. «Облако» — эта страница подключается к MQTT-брокеру из любой точки мира;
+  из интернета активны только <b>аварийный стоп</b> и <b>клапан воды</b>, процесс идёт по настройкам,
+  заданным на устройстве. Выбор сохраняется в этом браузере.</p>
+ </div>
+ <div class="panel"><h2>Облако (MQTT-брокер)</h2>
+  <div class="row">
+   <label>Брокер <input id="mqHost" style="width:170px" placeholder="srv2.clusterfly.ru"></label>
+   <label>Порт (wss) <input id="mqPort" type="number" style="width:70px" value="9994"></label>
+   <label>ID устройства <input id="mqDev" style="width:100px" value="kolonna1"></label>
+  </div>
+  <div class="row" style="margin-top:6px">
+   <label>Логин <input id="mqUser" style="width:130px"></label>
+   <label>Пароль <input id="mqPass" type="password" style="width:130px"></label>
+   <button class="cmd" id="mqConn">Подключить</button>
+   <button class="cmd" id="mqDisc">Отключить</button>
+   <span style="font-size:.85rem;opacity:.7">Состояние: <b id="mqNow">не подключено</b></span>
+  </div>
+  <p style="font-size:.8rem;opacity:.7;margin-top:8px">Брокер Clusterfly: та же учётная запись, что
+  на устройстве (логин/пароль — из личного кабинета clusterfly.ru; устройство — SSL 9992,
+  эта страница — wss 9994). Темы начинаются с логина (правило сервиса):
+  user_XXXX/avtomatika/&lt;id&gt;/telemetry (данные) и .../cmd/estop, /cmd/water_on|off|auto
+  (команды). Настройки сохраняются в этом браузере.</p>
+ </div>
+ <div class="panel"><h2>Состояние сети</h2>
+  <div class="row">
+   <span class="badge ok" id="netModeB">—</span>
+   <span style="font-size:.9rem">Режим: <b id="netMode">—</b></span>
+   <span style="font-size:.9rem">IP: <b id="netIp">—</b></span>
+   <span style="font-size:.9rem">Сигнал: <b id="netRssi">—</b></span>
+  </div>
+  <p style="font-size:.8rem;opacity:.7;margin-top:8px">AP — собственная сеть автоматики: она раздаётся всегда, подключаешься к ней телефоном/ноутбуком и открываешь http://192.168.4.1. AP+STA — дополнительно подключена домашняя сеть: в ней автоматика доступна по адресу выше или по имени http://avtomatika.local. Доступ из интернета — проброс порта 80 на роутере.</p>
+ </div>
+ <div class="panel"><h2>Собственная сеть устройства (точка доступа)</h2>
+  <div class="row">
+   <label>Имя сети (SSID) <input id="apSsid" style="width:170px"></label>
+   <label>Пароль <input id="apPass" type="password" style="width:170px"></label>
+   <button class="cmd" id="apSave">Сохранить и перезагрузить</button>
+  </div>
+  <p style="font-size:.8rem;opacity:.7;margin-top:8px">Сеть автоматики раздаётся всегда. Пароль — минимум 8 символов (WPA2). Изменения применяются после перезагрузки устройства: на устройстве настройки сохраняются в постоянную память и копируются на SD-карту, здесь (демо-страница) — в localStorage браузера.</p>
+ </div>
+ <div class="panel"><h2>Домашняя Wi-Fi сеть (удалённое управление)</h2>
+  <div class="row">
+   <label>SSID <input id="wfSsid" style="width:170px"></label>
+   <label>Пароль <input id="wfPass" type="password" style="width:170px"></label>
+   <button class="cmd" id="wfSave">Сохранить и перезагрузить</button>
+  </div>
+  <p style="font-size:.8rem;opacity:.7;margin-top:8px">Домашняя сеть подключается дополнительно и не мешает собственной сети автоматики: удалённое управление через веб-морду работает и с телефона в домашнем Wi-Fi, и с этой страницы (GitHub Pages), если автоматика в той же сети. Учётные данные хранятся в памяти устройства и копируются на SD-карту.</p>
+ </div>
+ <div class="panel"><h2>Веб-морда на устройстве</h2>
+  <div class="row">
+   <button class="cmd" id="uiUpd">Обновить морду с GitHub</button>
+   <span style="font-size:.85rem;opacity:.7">На устройстве скачивает свежий index.html из этого репозитория на SD-карту (/www/), старая версия сохраняется как index.html.bak. Нужны домашняя сеть и SD-карта. Эта страница (демо) хранится в репозитории avtomatika-ui и обновляется вместе с ним.</span>
+  </div>
+ </div>
+</section>
+
 <!-- ===== ЖУРНАЛ ===== -->
 <section id="t-log" hidden>
  <div class="panel"><h2>Журнал событий</h2><div class="log" id="logBox"></div>
  <button class="cmd" style="margin-top:8px" id="logClr">Очистить</button></div>
 </section>
 
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 "use strict";
 // ---------- Демо-данные (имитация опроса датчиков) ----------
 const S={cube:23.5,tsarga:22.8,tca:21.5,steam:22.0,w1:19.5,w2:19.8,flow:2.4,press:0,
- pow:0,en:0,phase:-1,raz:false,pause:false,sel:"OFF",v1:false,v2:false,
+ pow:0,en:0,phase:-1,raz:false,pause:false,sel:"OFF",v1:false,v2:false,leak1:false,
  hRate:250,hpRate:50,past:false,bRate:2500,maxRate:6000,hMaxRate:6000,bMaxRate:6000,volH:0,volHP:0,volB:0,volW:0,duty1:0,duty2:0,manual1:false,manual2:false,wMode:"auto",wMax:26,wMin:24,wAutoOn:true};
 // старт-стоп отбора тела
 const SSMODES={off:"Выключен",delta:"По дельте",jump:"По залёту"};
@@ -271,11 +355,18 @@ const $=id=>document.getElementById(id);
 const f1=x=>x.toFixed(1);
 
 // ---------- Калибровка (localStorage) ----------
-const CAL=JSON.parse(localStorage.getItem("cal")||'{"ds":[0,0,0,0,0,0],"flow":450,"pz":0.33,"pk":100,"pw":1}');
-const DSN=["Куб","Царга 1 (вверх)","ТСА","Царга 2 (низ)","Вода вых.1","Вода вых.2"];
+const CAL=JSON.parse(localStorage.getItem("cal")||'{"ds":[0,0,0,0],"rtd":[0,0],"flow":450,"pz":0.33,"pk":100,"pw":1}');
+// миграция со старого порядка DSN ["Куб","Царга 1","ТСА","Царга 2","Вода вых.1","Вода вых.2"]:
+// новый порядок ["ТСА","Куб","Вода вых.1","Вода вых.2"] = старые индексы [2,0,4,5]
+if(CAL.ds&&CAL.ds.length===6){const o=CAL.ds;CAL.ds=[o[2],o[0],o[4],o[5]];}
+// порядок DS18B20: ТСА, КУБ, Вода вых.1, Вода вых.2 (как на шине 1-Wire, индексы o0..o3 в /api/set_ds)
+const DSN=["ТСА","Куб","Вода вых.1","Вода вых.2"];
 const calDs=$("calDs");
 DSN.forEach((n,i)=>{const l=document.createElement("label");l.innerHTML=n+
  ` <input type="number" step="0.1" value="${CAL.ds[i]}" data-i="${i}" class="dsOff" style="width:65px">`;calDs.appendChild(l);});
+const RTDN=["Царга 1 (верх)","Царга 2 (низ)"],calRtd=$("calRtd");
+RTDN.forEach((n,i)=>{const l=document.createElement("label");l.innerHTML=n+
+ ` <input type="number" step="0.1" value="${(CAL.rtd&&CAL.rtd[i])||0}" data-i="${i}" class="rtdOff" style="width:65px">`;calRtd.appendChild(l);});
 
 // ---------- Симуляция ----------
 let rectPhase=0,stabT=0,run=false,procSec=0;
@@ -331,6 +422,8 @@ function render(){
  $("vSteam").textContent=f1(S.steam);$("vW1").textContent=f1(S.w1);$("vW2").textContent=f1(S.w2);
  $("cW1").className="card"+(S.w1>55?" warn":"");$("cW2").className="card"+(S.w2>55?" warn":"");
  $("vFlow").textContent=S.volW.toFixed(1);$("vPress").textContent=f1(S.press);
+ // протечка: лента Aquatrack по периметру основания (GPIO14) — в демо всегда сухо
+ $("vLeak").textContent=S.leak1?"ВОДА!":"сухо";$("cLeak").className="card"+(S.leak1?" warn":"");
  $("vPow").textContent=Math.round(S.pow);$("vEn").textContent=S.en.toFixed(3);
  // ректификация
  const names=["Разгон","Стабилизация","Головы (узел №1)","Тело (узел №2)"];
@@ -389,6 +482,7 @@ $("qPause").onclick=()=>cmdLog("Пауза отбора");
 $("qHeads").onclick=()=>{rectPhase=2;run=true;cmdLog("Головы (узел №1)");};
 $("qBody").onclick=()=>{rectPhase=3;run=true;cmdLog("Тело (узел №2)");};
 $("qStop").onclick=()=>{
+ if(mqSend("estop"))return;
  if(run){
   const h=Math.floor(procSec/3600),m=Math.floor(procSec/60)%60,s=procSec%60;
   const tm=h+":"+String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");
@@ -400,6 +494,7 @@ $("m2").onclick=()=>{S.manual2=!S.manual2;cmdLog("Клапан №2 вручну
 // вода: тройной переключатель АВТО/ВЫКЛ/ВКЛ (ручной режим имеет приоритет над автоматикой)
 const WNAMES={auto:"АВТО",off:"ВЫКЛ",on:"ВКЛ"};
 document.querySelectorAll("#waterSeg button").forEach(b=>b.onclick=()=>{
+ if(mqSend("water_"+b.dataset.w))return;
  if(S.wMode!==b.dataset.w){S.wMode=b.dataset.w;
   cmdLog("Клапан воды: "+WNAMES[S.wMode]+(S.wMode=="auto"?" (управление автоматикой)":" (ручной приоритет)"));}});
 $("mW").onclick=()=>{if(S.wMode!="auto"){S.wMode="auto";cmdLog("Клапан воды: возврат в АВТО");}};
@@ -464,17 +559,108 @@ $("calEnRst").onclick=()=>{S.en=0;cmdLog("Счётчик кВт·ч сброше
 $("logClr").onclick=()=>{LOG.length=0;logAdd("Журнал очищен");};
 $("calStore").onclick=()=>{
  document.querySelectorAll(".dsOff").forEach(i=>CAL.ds[i.dataset.i]=+i.value);
+ document.querySelectorAll(".rtdOff").forEach(i=>CAL.rtd[i.dataset.i]=+i.value);
  CAL.flow=+$("calFlow").value;CAL.pz=+$("calPz").value;CAL.pk=+$("calPk").value;CAL.pw=+$("calPw").value;
  localStorage.setItem("cal",JSON.stringify(CAL));
  $("calMsg").textContent="Калибровка сохранена (localStorage)";setTimeout(()=>$("calMsg").textContent="",2500);
  logAdd("Калибровка сохранена");};
 $("alSave").onclick=()=>{localStorage.setItem("alarms",JSON.stringify({c:$("alC").value,t:$("alT").value,w:$("alW").value,p:$("alP").value,f:$("alF").value}));logAdd("Пороги аварий сохранены");};
 
+// ---------- Источник управления: локально / облако ----------
+function applySrc(){
+ document.body.dataset.src=localStorage.getItem("src")||"local";
+ document.querySelectorAll('input[name="src"]').forEach(x=>x.checked=(x.value===document.body.dataset.src));
+}
+document.querySelectorAll('input[name="src"]').forEach(x=>x.onchange=()=>{
+ localStorage.setItem("src",x.value);applySrc();
+ if(x.value==="cloud")logAdd("Режим «Облако»: активны только аварийный стоп и клапан воды");
+});
+applySrc();
+
+// ---------- Облако (MQTT): подключение этой страницы к брокеру ----------
+const MQDEF={host:"srv2.clusterfly.ru",port:9994,user:"user_22167709",pass:"",dev:"kolonna1"};
+const MQ=Object.assign({},MQDEF,JSON.parse(localStorage.getItem("mq")||"{}"));
+$("mqHost").value=MQ.host;$("mqPort").value=MQ.port||9994;
+$("mqUser").value=MQ.user;$("mqPass").value=MQ.pass;$("mqDev").value=MQ.dev;
+let mqClient=null,mqTele=0;
+function mqSave(){Object.assign(MQ,{host:$("mqHost").value.trim(),port:+$("mqPort").value||9994,
+ user:$("mqUser").value,pass:$("mqPass").value,dev:$("mqDev").value.trim()||"kolonna1"});
+ localStorage.setItem("mq",JSON.stringify(MQ));}
+function mqShow(){const b=$("mqNow");
+ if(mqClient&&mqClient.connected){b.textContent="подключено (облако)";b.style.color="var(--ok)";}
+ else if(mqClient){b.textContent="соединение...";b.style.color="var(--warn)";}
+ else{b.textContent="не подключено";b.style.color="";}}
+function mqConnect(){
+ mqSave();
+ if(!MQ.host){alert("Укажите адрес MQTT-брокера");return;}
+ if(typeof mqtt==="undefined"){alert("Не загрузилась библиотека mqtt.js (проверьте интернет)");return;}
+ if(mqClient)mqClient.end(true);
+ const url="wss://"+MQ.host+":"+(MQ.port||9994)+"/mqtt";
+ mqClient=mqtt.connect(url,{username:MQ.user||undefined,password:MQ.pass||undefined,
+  clientId:(MQ.user||"user")+"_avtomatika_ui_"+Math.random().toString(16).slice(2),reconnectPeriod:5000});
+ mqClient.on("connect",()=>{mqShow();logAdd("Облако: подключено к "+MQ.host);
+  mqClient.subscribe((MQ.user||"user")+"/avtomatika/"+MQ.dev+"/telemetry");});
+ mqClient.on("reconnect",mqShow);
+ mqClient.on("close",mqShow);
+ mqClient.on("error",e=>{mqShow();logAdd("Облако: ошибка — "+e.message);});
+ mqClient.on("message",(topic,payload)=>{
+  const t=JSON.parse(payload.toString());
+  if(topic.endsWith("/telemetry")){
+   $("vTca").textContent=isFinite(t.tca)?t.tca.toFixed(1):"—";
+   $("vTsar").textContent=isFinite(t.tsarga)?t.tsarga.toFixed(2):"—";
+   $("vSteam").textContent=isFinite(t.steam)?t.steam.toFixed(2):"—";
+   $("vCube").textContent=isFinite(t.cube)?t.cube.toFixed(1):"—";
+   $("vPress").textContent=isFinite(t.press)?t.press.toFixed(1):"—";
+   mqTele++;
+   if(t.alarm)logAdd("ОБЛАКО: ТРЕВОГА — "+(t.alarmMsg||""));
+  }});
+}
+function mqSend(cmd){                  // true — команда ушла в облако (облако активно)
+ if(document.body.dataset.src==="cloud"&&mqClient&&mqClient.connected){
+  mqClient.publish((MQ.user||"user")+"/avtomatika/"+MQ.dev+"/cmd/"+cmd,"1");logAdd("Облако: команда "+cmd);return true;}
+ if(document.body.dataset.src==="cloud"&&!mqClient)logAdd("Облако не подключено (страница «Сеть») — команда не отправлена");
+ return false;}
+$("mqConn").onclick=mqConnect;
+$("mqDisc").onclick=()=>{if(mqClient){mqClient.end(true);mqClient=null;}mqShow();logAdd("Облако: отключено");};
+mqShow();
+
 // ---------- Вкладки ----------
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
  document.querySelectorAll("#tabs button").forEach(x=>x.classList.remove("act"));
  b.classList.add("act");
- ["ov","valves","cal","log"].forEach(t=>$("t-"+t).hidden=t!==b.dataset.t);
+ ["ov","valves","cal","net","log"].forEach(t=>$("t-"+t).hidden=t!==b.dataset.t);
  });
+
+// ---------- Сеть (демо: localStorage; на устройстве — POST /api/wifi + NVS) ----------
+const NETDEF={apSsid:"Avtomatika-RC",apPass:"distill1",staSsid:"",staPass:"",staConn:false,ip:"192.168.4.1",rssi:0};
+const NET=Object.assign({},NETDEF,JSON.parse(localStorage.getItem("net")||"{}"));
+$("apSsid").value=NET.apSsid;$("apPass").value=NET.apPass;
+$("wfSsid").value=NET.staSsid;$("wfPass").value=NET.staPass;
+function netSave(patch,msg){
+ Object.assign(NET,patch);localStorage.setItem("net",JSON.stringify(NET));
+ renderNet();logAdd(msg);};
+function renderNet(){
+ const sta=NET.staConn&&NET.staSsid;
+ $("netMode").textContent=sta?"AP + домашняя сеть":"AP (только собственная сеть)";
+ $("netIp").textContent=sta?NET.ip:"192.168.4.1";
+ $("netRssi").textContent=sta?(NET.rssi+" дБм"):"—";
+ const b=$("netModeB");
+ b.textContent=sta?"● AP+STA":"● AP";
+ b.className="badge"+(sta?" ok":"");}
+$("apSave").onclick=()=>{
+ const s=$("apSsid").value.trim(),p=$("apPass").value;
+ if(!s){alert("Введите имя сети автоматики");return;}
+ if(p.length&&p.length<8){alert("Пароль точки доступа — минимум 8 символов");return;}
+ netSave({apSsid:s,apPass:p},"Сеть сохранена: AP «"+s+"», применяется после перезагрузки устройства");
+ logAdd("(демо) На устройстве: POST /api/wifi (apssid, appass) → NVS + SD → перезагрузка");};
+$("wfSave").onclick=()=>{
+ const s=$("wfSsid").value.trim(),p=$("wfPass").value;
+ if(!s){alert("Введите SSID домашней сети");return;}
+ netSave({staSsid:s,staPass:p,staConn:true,ip:"192.168.1.50",rssi:-52},
+  "Домашняя сеть «"+s+"» сохранена, применяется после перезагрузки устройства");
+ logAdd("(демо) На устройстве: POST /api/wifi (ssid, pass) → NVS + SD → перезагрузка → STA подключается → http://avtomatika.local");};
+$("uiUpd").onclick=()=>{
+ logAdd("(демо) На устройстве: POST /api/ui_update → скачивание index.html из репозитория avtomatika-ui на SD-карту (/www/)");};
+renderNet();
 render();
 </script></body></html>
