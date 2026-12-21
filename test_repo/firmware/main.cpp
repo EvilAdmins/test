@@ -1028,9 +1028,9 @@ void setup() {
   ds.begin();
   ds.setResolution(11);
 
-  // PT1000 (MAX31865) — царга верх/низ, 3-wire, общая SPI с SD-картой
-  rtdOk = rtdTs1.begin(MAX31865_3WIRE) && rtdTs2.begin(MAX31865_3WIRE);
-  if (rtdOk) webLogAdd("PT1000 (MAX31865): царга верх/низ подключены (3-wire)");
+  // PT1000 (MAX31865) — царга верх/низ, 4-wire, общая SPI с SD-картой
+  rtdOk = rtdTs1.begin(MAX31865_4WIRE) && rtdTs2.begin(MAX31865_4WIRE);
+  if (rtdOk) webLogAdd("PT1000 (MAX31865): царга верх/низ подключены (4-wire)");
   else webLogAdd("MAX31865 не ответил — царга 1/2 недоступны (резерва DS18B20 нет)");
 
   pinMode(PIN_WATER_FLOW, INPUT_PULLUP);

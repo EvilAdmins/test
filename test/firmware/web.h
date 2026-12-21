@@ -154,7 +154,7 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
  <div class="panel"><h2>Смещения PT1000 (MAX31865), °C</h2>
   <div class="row" id="calRtd"></div>
   <button class="cmd" id="calRtdSave" style="margin-top:8px">Сохранить</button>
-  <p class="note">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж. стали через MAX31865 (3-wire, опорный резистор 4300 Ом). Это основные и единственные датчики этих точек — резервных DS18B20 на царге нет. Поправка −5…+5, хранится в NVS+SD.</p>
+  <p class="note">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж. стали через MAX31865 (4-wire, опорный резистор 4300 Ом). Это основные и единственные датчики этих точек — резервных DS18B20 на царге нет. Поправка −5…+5, хранится в NVS+SD.</p>
  </div>
  <div class="panel"><h2>Счетчик расхода воды</h2>
   <div class="row"><label>Импульсов на литр (YF-S201) <input id="calFlow" type="number" style="width:80px"></label>
