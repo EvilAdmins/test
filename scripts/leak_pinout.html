@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI','DejaVu Sans',Arial,sans-serif; background:#fff; color:#243447; }
+  .card { width:1120px; padding:32px 36px 24px; }
+  h1 { font-size:26px; color:#0F172A; margin-bottom:6px; }
+  .sub { font-size:13px; color:#64748B; margin-bottom:22px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  .panel { background:#FFFFFF; border:1px solid #E2E8F0; border-radius:10px; padding:18px 20px; }
+  .panel h2 { font-size:16px; color:#0F172A; margin-bottom:4px; }
+  .panel .note { font-size:11.5px; color:#64748B; line-height:1.5; margin-bottom:12px; }
+  .chip { display:inline-flex; flex-direction:column; align-items:center; justify-content:center;
+          width:96px; padding:8px 4px; border-radius:6px; background:#EFF6FF; border:2px solid #2563EB;
+          color:#1E3A8A; font-size:12px; font-weight:600; text-align:center; }
+  .chip small { font-weight:400; font-size:10px; color:#475569; margin-top:2px; }
+  .chip.red { background:#FEF2F2; border-color:#DC2626; color:#991B1B; }
+  .chip.gray { background:#F8FAFC; border-color:#94A3B8; color:#374151; }
+  .chip.dark { background:#1E293B; border-color:#1E293B; color:#F1F5F9; }
+  .chip.dark small { color:#94A3B8; }
+  .arrow { align-self:center; font-size:16px; color:#475569; padding:0 4px; }
+  .chain { display:flex; align-items:stretch; margin:10px 0; }
+  .chain .chip { flex:none; }
+  .rule-list { margin-top:10px; font-size:12px; color:#334155; line-height:1.7; }
+  .rule-list b { color:#0F172A; }
+  .wire { display:flex; justify-content:space-between; align-items:center;
+          font-size:13px; padding:7px 2px; border-bottom:1px dashed #E2E8F0; }
+  .wire:last-child { border-bottom:none; }
+  .wire .to { font-weight:600; }
+  .wire .to.blue { color:#2563EB; } .wire .to.red { color:#DC2626; } .wire .to.green { color:#059669; }
+  .sch { display:flex; align-items:center; gap:0; margin:14px 0 6px; font-size:13px; font-weight:600; color:#1E293B; }
+  .res { display:inline-flex; flex-direction:column; align-items:center; margin:0 4px; }
+  .res .box { border:2px solid #F59E0B; background:#FFF7ED; color:#92400E; padding:4px 10px; border-radius:6px; font-size:12px; }
+  .line { width:26px; height:2px; background:#334155; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#334155; margin:0 2px; }
+  .board { background:#1E293B; border-radius:10px; padding:16px; color:#F1F5F9; margin-bottom:12px; }
+  .board .title { text-align:center; font-size:13px; font-weight:600; letter-spacing:0.5px; margin-bottom:12px; color:#E2E8F0; }
+  .terminals { display:flex; gap:8px; justify-content:center; }
+  .term { display:flex; flex-direction:column; align-items:center; gap:4px; }
+  .term .screw { width:44px; height:30px; border-radius:4px; display:flex; align-items:center; justify-content:center;
+                 font-size:11px; font-weight:700; }
+  .term .screw.used { background:#2563EB; color:#fff; }
+  .term .screw.na { background:#7F1D1D; color:#FECACA; }
+  .term .screw.pwr { background:#0EA5E9; color:#fff; }
+  .term label { font-size:10.5px; color:#CBD5E1; text-align:center; }
+  .trimmer { margin-top:12px; display:flex; justify-content:center; align-items:center; gap:10px; font-size:11px; color:#94A3B8; }
+  .trimmer .knob { width:34px; height:14px; background:#F59E0B; border-radius:3px; }
+  .led { width:10px; height:10px; border-radius:50%; background:#334155; border:1px solid #64748B; display:inline-block; }
+  .legend { display:flex; align-items:center; gap:6px; font-size:11.5px; color:#475569; margin-top:8px; }
+  .lg { width:12px; height:12px; border-radius:3px; display:inline-block; }
+  .footer { display:flex; gap:22px; border-top:1px solid #E2E8F0; margin-top:18px; padding-top:12px; font-size:11.5px; color:#64748B; }
+  .footer span { display:flex; align-items:center; gap:6px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Датчик протечки (зона 1) — лента KonNaD → модуль HD-38 → GPIO14</h1>
+  <div class="sub">Бюджетное решение вместо Aquatrack · вода на ленте = аварийный стоп колонны · подключать ТОЛЬКО к ESP32-S3, клеммы внизу платы HD-38</div>
+
+  <div class="grid">
+
+    <!-- Panel 1: ribbon chain -->
+    <div class="panel">
+      <h2>Шаг 1 — лента KonNaD: куда идут её 2 провода</h2>
+      <div class="note">Лента кладётся по периметру основания колонны на диэлектрические клипсы из комплекта (2–3 мм над полом, не на металл). Паять не нужно.</div>
+      <div class="chain">
+        <div class="chip dark" style="width:130px;">Лента KonNaD<small>3 м · 2 провода</small></div>
+        <div class="arrow">→</div>
+        <div class="chip" style="width:110px;">WAGO 221<small>клеммы, зажать</small></div>
+        <div class="arrow">→</div>
+        <div class="chip" style="width:120px;">Пигтейл XH2.54-2P<small>«мама»</small></div>
+        <div class="arrow">→</div>
+        <div class="chip" style="width:130px;">Гнездо XH2.54 «зонд»<small>на плате HD-38</small></div>
+      </div>
+      <div class="legend"><span class="lg" style="background:#1E293B;"></span> лента (пассивный шлейф)</div>
+      <div class="rule-list">
+        Штатный зонда-штырь из комплекта HD-38 — <b>запасной, не подключается</b>.
+      </div>
+    </div>
+
+    <!-- Panel 2: HD-38 board -->
+    <div class="panel">
+      <h2>Шаг 2 — плата HD-38: вид на клеммы</h2>
+      <div class="note">Провода ленты вставляются в гнездо «зонд» вместо штатного щупа. Питание 3,3 В подаётся постоянно (импульсного режима нет).</div>
+      <div class="board">
+        <div class="title">HD-38 (компаратор LM393)</div>
+        <div class="terminals">
+          <div class="term"><div class="screw pwr">VCC</div><label>питание</label></div>
+          <div class="term"><div class="screw pwr">GND</div><label>земля</label></div>
+          <div class="term"><div class="screw used">DO</div><label>выход</label></div>
+          <div class="term"><div class="screw na">AO</div><label>не подкл.</label></div>
+          <div class="term"><div class="screw na">зонд</div><label>гнездо</label></div>
+        </div>
+        <div class="trimmer"><span>подстроечник порога</span><div class="knob"></div><span>индикатор DO</span><div class="led"></div></div>
+      </div>
+      <div class="legend"><span class="lg" style="background:#2563EB;"></span> используется · <span class="lg" style="background:#7F1D1D;"></span> не подключать</div>
+    </div>
+
+    <!-- Panel 3: wiring to ESP32 -->
+    <div class="panel">
+      <h2>Шаг 3 — HD-38 → ESP32-S3 (4 провода dupont)</h2>
+      <div class="note">Каждая строка — один провод. Всё берётся с гребёнки ESP32-S3 / рельсы 3,3 В.</div>
+      <div class="wire"><span>VCC (питание модуля)</span><span class="to blue">3,3 В</span></div>
+      <div class="wire"><span>GND</span><span class="to blue">GND</span></div>
+      <div class="wire"><span><b>DO</b> — сигнал «вода»</span><span class="to green">GPIO14</span></div>
+      <div class="wire"><span>AO</span><span class="to red">не подключать</span></div>
+      <div class="rule-list">Прошивка готова: вход <b>PIN_LEAK_1 = 14</b>, антидребезг 500 мс, вода → <b>emergencyStop</b> «ПРОТЕЧКА: периметр основания».</div>
+    </div>
+
+    <!-- Panel 4: pull-up scheme -->
+    <div class="panel">
+      <h2>Подтяжка 100 кОм — резистор между 3,3 В и DO</h2>
+      <div class="note">Выход DO — «открытый коллектор», поэтому нужен внешний резистор (третий провод dupont от рельсы 3,3 В к линии DO).</div>
+      <div class="sch">
+        3,3 В <div class="line"></div><div class="res"><div class="box">100 кОм</div></div><div class="line"></div><div class="dot"></div>
+        GPIO14 <div class="line"></div><div class="dot"></div> DO (HD-38)
+      </div>
+      <div class="rule-list">
+        <b>Сухо</b> — GPIO14 в HIGH, индикатор DO на плате погашен → плитка «сухо».<br>
+        <b>Вода</b> — компаратор открывает выход, GPIO14 в LOW, индикатор горит → «ВОДА!» + аварийный стоп.<br>
+        Снятие тревоги — кнопка «Стоп» <b>после просушки ленты</b>.
+      </div>
+    </div>
+
+  </div>
+
+  <div class="footer">
+    <span><span class="lg" style="background:#2563EB;"></span> используется в проекте</span>
+    <span><span class="lg" style="background:#7F1D1D;"></span> не подключать</span>
+    <span>docs/распиновка.md · раздел «Подключение датчика протечки» · Сессия 19 · 2026-12-22</span>
+  </div>
+</div>
+</body>
+</html>
