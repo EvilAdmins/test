@@ -1152,9 +1152,503 @@
     </div>
 
     <div id="tab-4" class="tab-panel">
+<style>#ezwrap *{
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+#ezwrap body{
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+    color: #1e293b;
+    background-color: #f1f5f9;
+    padding: 24px;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+#ezwrap .page-container{
+    max-width: 1120px;
+    margin: 0 auto;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 24px 28px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  }
+#ezwrap .header{
+    border-bottom: 2px solid #cbd5e1;
+    padding-bottom: 10px;
+    margin-bottom: 18px;
+  }
+#ezwrap .header h1{
+    font-size: 22px;
+    color: #0f172a;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+#ezwrap .header .subtitle{
+    font-size: 12px;
+    color: #475569;
+  }
+#ezwrap .grid{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+#ezwrap .card{
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+#ezwrap .card-title{
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 4px;
+  }
+#ezwrap .card-desc{
+    font-size: 11.5px;
+    color: #334155;
+    margin-bottom: 12px;
+  }
+#ezwrap .card-desc code{
+    background: #e2e8f0;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-family: monospace;
+    font-size: 11px;
+  }
+#ezwrap .pcb-wrap{
+    text-align: center;
+    margin-bottom: 12px;
+  }
+#ezwrap .pcb-board{
+    display: inline-block;
+    background: #1e293b;
+    border: 2px solid #0f172a;
+    border-radius: 6px;
+    padding: 10px 16px 6px 16px;
+    color: #f8fafc;
+    width: 340px;
+  }
+#ezwrap .pcb-label{
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+    margin-bottom: 8px;
+    letter-spacing: 0.4px;
+  }
+#ezwrap .dip-box{
+    background: #2563eb;
+    border: 1px solid #60a5fa;
+    border-radius: 4px;
+    padding: 6px 10px;
+    display: inline-flex;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+#ezwrap .dip-switch{
+    width: 18px;
+    height: 30px;
+    background: #1e3a8a;
+    border: 1px solid #93c5fd;
+    position: relative;
+  }
+#ezwrap .dip-knob-off{
+    width: 14px;
+    height: 11px;
+    background: #f8fafc;
+    margin: 15px auto 0 auto;
+  }
+#ezwrap .dip-knob-on{
+    width: 14px;
+    height: 11px;
+    background: #facc15;
+    margin: 2px auto 0 auto;
+  }
+#ezwrap .dip-note{
+    font-size: 10.5px;
+    color: #e2e8f0;
+    margin-bottom: 8px;
+  }
+#ezwrap .gold-fingers-row{
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 4px;
+  }
+#ezwrap .gold-finger{
+    background: #eab308;
+    height: 9px;
+    border: 1px solid #1e293b;
+  }
+#ezwrap .notch-tag{
+    font-size: 10px;
+    color: #facc15;
+    font-weight: 700;
+  }
+#ezwrap .chip-row{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+#ezwrap .jp1-box{
+    background: #0f172a;
+    border: 1px dashed #64748b;
+    border-radius: 4px;
+    padding: 6px 8px;
+    font-size: 10px;
+    color: #e2e8f0;
+    text-align: left;
+    flex: 1;
+    line-height: 1.3;
+  }
+#ezwrap .ic-box{
+    background: #090d16;
+    border: 1px solid #475569;
+    width: 78px;
+    height: 56px;
+    color: #e2e8f0;
+    font-size: 10.5px;
+    font-weight: 700;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+#ezwrap .pin-table{
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 4px 0;
+    table-layout: fixed;
+  }
+#ezwrap .pin-num{
+    text-align: center;
+    font-size: 11px;
+    color: #475569;
+    font-weight: 700;
+    padding-bottom: 3px;
+  }
+#ezwrap .pin-cell{
+    background: #0f172a;
+    color: #f8fafc;
+    border-radius: 5px;
+    padding: 6px 3px;
+    text-align: center;
+    vertical-align: top;
+    border: 2px solid #0f172a;
+  }
+#ezwrap .pin-used{
+    border: 2px solid #3b82f6;
+    background: #172554;
+  }
+#ezwrap .pin-forbidden{
+    border: 2px solid #ef4444;
+    background: #450a0a;
+  }
+#ezwrap .pin-muted{
+    background: #334155;
+    border-color: #334155;
+    color: #94a3b8;
+  }
+#ezwrap .pin-name{
+    font-size: 10.5px;
+    font-weight: 700;
+    display: block;
+    margin-bottom: 2px;
+  }
+#ezwrap .pin-sub{
+    font-size: 9px;
+    color: #cbd5e1;
+    display: block;
+    line-height: 1.15;
+  }
+#ezwrap .pin-caption{
+    font-size: 10.5px;
+    color: #475569;
+    margin-top: 6px;
+    text-align: center;
+  }
+#ezwrap .wiring-grid{
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    margin-top: 8px;
+  }
+#ezwrap .sensor-box{
+    border: 1.5px solid #64748b;
+    border-radius: 6px;
+    background: #ffffff;
+    padding: 14px 8px;
+    text-align: center;
+    width: 24%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+#ezwrap .pair-box{
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #ffffff;
+    padding: 8px 10px;
+    flex: 1;
+  }
+#ezwrap .pair-title{
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 6px;
+  }
+#ezwrap .wire-row{
+    font-size: 11px;
+    margin-bottom: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+#ezwrap .wire-row:last-child{
+    margin-bottom: 0;
+  }
+#ezwrap .wire-badge{
+    display: inline-block;
+    background: #eff6ff;
+    border: 1px solid #3b82f6;
+    color: #1d4ed8;
+    font-weight: 700;
+    font-size: 10.5px;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+#ezwrap .esp-table{
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+  }
+#ezwrap .esp-table td{
+    padding: 5px 6px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+#ezwrap .esp-table tr:last-child td{
+    border-bottom: none;
+  }
+#ezwrap .esp-sig{
+    font-weight: 700;
+    color: #0f172a;
+  }
+#ezwrap .esp-gpio{
+    text-align: right;
+    font-weight: 700;
+    color: #2563eb;
+    font-family: monospace;
+    font-size: 12px;
+  }
+#ezwrap .esp-danger td{
+    color: #dc2626;
+    font-weight: 700;
+    background: #fef2f2;
+  }
+#ezwrap .esp-danger .esp-gpio{
+    color: #dc2626;
+  }
+#ezwrap .footer{
+    margin-top: 14px;
+    padding-top: 8px;
+    border-top: 1px solid #cbd5e1;
+    font-size: 10.5px;
+    color: #475569;
+    text-align: center;
+  }
+#ezwrap .legend-dot{
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    vertical-align: middle;
+    margin-right: 4px;
+  }
+@media print{#ezwrap body{ background: #ffffff; padding: 0; }
+#ezwrap .page-container{ box-shadow: none; border: none; max-width: 100%; }}</style>
+<div id="ezwrap">
+<div class="page-container">
+  <div class="header">
+    <h1>BigTreeTech EZ31865 V1.0 — распиновка модуля</h1>
+    <div class="subtitle">MAX31865 · SPI · PT1000 (проект: 4-wire, ref 4300 Ом) · источник: официальный wiki BTT (global.bttwiki.com/EZ31865.html)</div>
+  </div>
+
+  <div class="grid">
+    <!-- TOP LEFT: DIP SIDE -->
+    <div class="card">
+      <div class="card-title">Сторона DIP-переключателей</div>
+      <div class="card-desc">Золотые контакты направлены <b>вниз</b>, выемка (notch) <b>слева</b> — пины P1 с <code>9</code> по <code>16</code> читаются <b>слева направо</b> вдоль нижнего края.</div>
+
+      <div class="pcb-wrap">
+        <div class="pcb-board">
+          <div class="pcb-label">EZ31865 — сторона DIP</div>
+          <div class="dip-box">
+            <div class="dip-switch"><div class="dip-knob-off"></div></div>
+            <div class="dip-switch"><div class="dip-knob-off"></div></div>
+            <div class="dip-switch"><div class="dip-knob-off"></div></div>
+            <div class="dip-switch"><div class="dip-knob-on"></div></div>
+          </div>
+          <div class="dip-note">DIP: №1 OFF · №2 OFF · №3 OFF · <b>№4 ON</b> (номера снизу вверх) — PT1000, 4-wire</div>
+          <table class="gold-fingers-row">
+            <tr>
+              <td class="notch-tag" style="width:18%; text-align:left;">[Выемка]</td>
+              <td class="gold-finger"></td><td class="gold-finger"></td>
+              <td class="gold-finger"></td><td class="gold-finger"></td>
+              <td class="gold-finger"></td><td class="gold-finger"></td>
+              <td class="gold-finger"></td><td class="gold-finger"></td>
+            </tr>
+          </table>
+        </div>
+      </div>
+
+      <table class="pin-table">
+        <tr>
+          <td class="pin-num">9</td><td class="pin-num">10</td><td class="pin-num">11</td><td class="pin-num">12</td>
+          <td class="pin-num">13</td><td class="pin-num">14</td><td class="pin-num">15</td><td class="pin-num">16</td>
+        </tr>
+        <tr>
+          <td class="pin-cell"><span class="pin-name">GND</span><span class="pin-sub">земля</span></td>
+          <td class="pin-cell pin-used"><span class="pin-name">VIO</span><span class="pin-sub">3.3–5 В → 3.3 В</span></td>
+          <td class="pin-cell pin-used"><span class="pin-name">FORCE_N</span><span class="pin-sub">датчик, ток<br>(−)</span></td>
+          <td class="pin-cell pin-used"><span class="pin-name">RTDIN_N</span><span class="pin-sub">датчик, вход<br>«−»</span></td>
+          <td class="pin-cell pin-used"><span class="pin-name">RTDIN_P</span><span class="pin-sub">датчик, вход<br>«+»</span></td>
+          <td class="pin-cell pin-used"><span class="pin-name">FORCE_P</span><span class="pin-sub">датчик, ток<br>(+)</span></td>
+          <td class="pin-cell"><span class="pin-name">GND</span><span class="pin-sub">земля</span></td>
+          <td class="pin-cell pin-forbidden"><span class="pin-name">VM</span><span class="pin-sub">НЕ ПОДКЛЮЧАТЬ</span></td>
+        </tr>
+      </table>
+      <div class="pin-caption">Разъём P1, ряд 9–16 (контакты внизу, выемка слева): слева направо 9 → 16</div>
+    </div>
+
+    <!-- TOP RIGHT: CHIP SIDE -->
+    <div class="card">
+      <div class="card-title">Сторона чипа MAX31865 (SPI)</div>
+      <div class="card-desc">Золотые контакты направлены <b>вниз</b>, выемка (notch) <b>справа</b> — пины P1 с <code>1</code> по <code>8</code> читаются <b>справа налево</b> (пин <code>1 DIR</code> — ближе к выемке, пин <code>8 EN</code> — с противоположного края).</div>
+
+      <div class="pcb-wrap">
+        <div class="pcb-board">
+          <div class="pcb-label">EZ31865 — сторона чипа</div>
+          <div class="chip-row">
+            <div class="jp1-box">
+              <b>JP1 (у края чипа):</b> с завода разомкнута (перемычки нет). Для схемы <b>4-wire</b> ничего паять не нужно — оставьте в заводском состоянии. <i>(Замыкается только при переходе на 3-проводной датчик).</i>
+            </div>
+            <div class="ic-box">
+              MAX31865
+              <span style="font-size:8.5px; font-weight:normal; color:#94a3b8; margin-top:2px;">корпус QFN</span>
+            </div>
+          </div>
+          <table class="gold-fingers-row">
+            <tr>
+              <td class="gold-finger"></td><td class="gold-finger"></td>
+              <td class="gold-finger"></td><td class="gold-finger"></td>
+              <td class="gold-finger"></td><td class="gold-finger"></td>
+              <td class="gold-finger"></td><td class="gold-finger"></td>
+              <td class="notch-tag" style="width:18%; text-align:right;">[Выемка]</td>
+            </tr>
+          </table>
+        </div>
+      </div>
+
+      <table class="pin-table">
+        <tr>
+          <td class="pin-num">8</td><td class="pin-num">7</td><td class="pin-num">6</td><td class="pin-num">5</td>
+          <td class="pin-num">4</td><td class="pin-num">3</td><td class="pin-num">2</td><td class="pin-num">1</td>
+        </tr>
+        <tr>
+          <td class="pin-cell pin-muted"><span class="pin-name">EN</span><span class="pin-sub">не нужен</span></td>
+          <td class="pin-cell pin-used"><span class="pin-name">MOSI</span><span class="pin-sub">шелкография<br>MO</span></td>
+          <td class="pin-cell pin-used"><span class="pin-name">SCK</span><span class="pin-sub">шелкография<br>SCK</span></td>
+          <td class="pin-cell pin-used"><span class="pin-name">CS</span><span class="pin-sub">шелкография<br>CS</span></td>
+          <td class="pin-cell pin-used"><span class="pin-name">MISO</span><span class="pin-sub">шелкография<br>MI</span></td>
+          <td class="pin-cell pin-muted"><span class="pin-name">DIAG</span><span class="pin-sub">не нужен</span></td>
+          <td class="pin-cell pin-muted"><span class="pin-name">STEP</span><span class="pin-sub">не нужен</span></td>
+          <td class="pin-cell pin-muted"><span class="pin-name">DIR</span><span class="pin-sub">не нужен</span></td>
+        </tr>
+      </table>
+      <div class="pin-caption">Разъём P1, ряд 1–8 (контакты внизу, выемка справа): справа налево 1 DIR → 8 EN — проверено по wiki BTT</div>
+    </div>
+
+    <!-- BOTTOM LEFT: PT1000 WIRING -->
+    <div class="card">
+      <div class="card-title">Подключение PT1000 (4-wire) → P1 11–14</div>
+      <div class="card-desc">Цвета жил зависят от производителя — ориентироваться по парам жил с концов кабеля.</div>
+
+      <div class="wiring-grid">
+        <div class="sensor-box">
+          <div style="font-weight:700; font-size:13px; color:#0f172a;">PT1000</div>
+          <div style="font-size:10px; color:#64748b; margin-top:4px;">датчик в гильзе</div>
+        </div>
+        <div class="pair-box">
+          <div class="pair-title">Пара жил, конец 1 кабеля</div>
+          <div class="wire-row"><span>жила A →</span> <span class="wire-badge">FORCE_P (14)</span></div>
+          <div class="wire-row"><span>жила B →</span> <span class="wire-badge">RTDIN_P (13)</span></div>
+        </div>
+        <div class="pair-box">
+          <div class="pair-title">Пара жил, конец 2 кабеля</div>
+          <div class="wire-row"><span>жила C →</span> <span class="wire-badge">FORCE_N (11)</span></div>
+          <div class="wire-row"><span>жила D →</span> <span class="wire-badge">RTDIN_N (12)</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM RIGHT: ESP32-S3 MAPPING -->
+    <div class="card">
+      <div class="card-title">EZ31865 → ESP32-S3 (через EZDriver Connector)</div>
+
+      <table class="esp-table">
+        <tr>
+          <td class="esp-sig">SCK</td>
+          <td class="esp-gpio">GPIO38 (общая SPI)</td>
+        </tr>
+        <tr>
+          <td class="esp-sig">MO — SDI (MOSI)</td>
+          <td class="esp-gpio">GPIO40</td>
+        </tr>
+        <tr>
+          <td class="esp-sig">MI — SDO (MISO)</td>
+          <td class="esp-gpio">GPIO39</td>
+        </tr>
+        <tr>
+          <td class="esp-sig">CS №1 — «Царга 1 (верх)»</td>
+          <td class="esp-gpio">GPIO12</td>
+        </tr>
+        <tr>
+          <td class="esp-sig">CS №2 — «Царга 2 (низ)»</td>
+          <td class="esp-gpio">GPIO13</td>
+        </tr>
+        <tr>
+          <td class="esp-sig">VIO (питание логики)</td>
+          <td class="esp-gpio">3,3 В</td>
+        </tr>
+        <tr>
+          <td class="esp-sig">GND</td>
+          <td class="esp-gpio">GND</td>
+        </tr>
+        <tr class="esp-danger">
+          <td>VM — питание мотора</td>
+          <td class="esp-gpio">не подключать</td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="legend-dot" style="background:#172554; border:1.5px solid #3b82f6;"></span>используется в проекте &nbsp;&nbsp;&nbsp;
+    <span class="legend-dot" style="background:#450a0a; border:1.5px solid #ef4444;"></span>запрещено (моторное питание) &nbsp;&nbsp;&nbsp;
+    <span class="legend-dot" style="background:#eab308;"></span>золотые контакты P1 &nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;
+    docs/распиновка.md, раздел «PT1000 через BigTreeTech EZ31865» · Сессия 17 · 2026-12-21
+  </div>
+</div>
+</div>
+    </div>
+    <div id="tab-7" class="tab-panel">
         <div class="empty-state">
-            <h3>4. Температура (DS18B20 + PT1000)</h3>
-            <p>Вся информация по DS18B20 и PT1000 (EZ31865) перенесена во вкладку <strong>«Общая распиновка»</strong>.</p>
+            <h3>7. Дисплей OLED и SPI/SD</h3>
+            <p>Вся информация по дисплею OLED и шине SPI — во вкладке <strong>«Общая распиновка»</strong>.</p>
         </div>
     </div>
 
