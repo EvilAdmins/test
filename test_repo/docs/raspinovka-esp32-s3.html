@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Распиновка и схемы подключения</title>
+    <style>
+        :root {
+            --bg-page: #f8fafc;
+            --bg-card: #ffffff;
+            --bg-subtle: #f1f5f9;
+            --bg-warn: #fefce8;
+            --border-warn: #fef08a;
+            --text-warn: #854d0e;
+            --text-main: #0f172a;
+            --text-secondary: #475569;
+            --text-muted: #64748b;
+            --border-color: #e2e8f0;
+            --accent-blue: #2563eb;
+            --accent-blue-soft: #eff6ff;
+            --badge-green-bg: #dcfce7;
+            --badge-green-text: #166534;
+            --badge-red-bg: #fee2e2;
+            --badge-red-text: #991b1b;
+            --badge-gray-bg: #f1f5f9;
+            --badge-gray-text: #475569;
+            --code-bg: #f1f5f9;
+            --code-text: #0f172a;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: var(--bg-page);
+            color: var(--text-main);
+            line-height: 1.55;
+            font-size: 15px;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .container {
+            max-width: 1120px;
+            margin: 0 auto;
+            padding: 28px 20px 64px;
+        }
+
+        /* Header */
+        .page-header {
+            margin-bottom: 20px;
+        }
+
+        .subtitle {
+            font-size: 13px;
+            color: var(--text-muted);
+            font-weight: 500;
+            margin-bottom: 6px;
+        }
+
+        h1 {
+            font-size: 26px;
+            font-weight: 700;
+            color: var(--text-main);
+            letter-spacing: -0.02em;
+            margin-bottom: 14px;
+        }
+
+        /* Warning Banner (matches screenshot & webpage) */
+        .warning-banner {
+            background-color: var(--bg-warn);
+            border: 1px solid var(--border-warn);
+            border-radius: 10px;
+            padding: 12px 16px;
+            font-size: 14px;
+            color: var(--text-warn);
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .warning-icon {
+            font-size: 16px;
+            line-height: 1.4;
+            flex-shrink: 0;
+        }
+
+        /* Navigation Tabs */
+        .tabs-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 12px;
+            margin-bottom: 24px;
+        }
+
+        .tab-btn {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            color: var(--text-secondary);
+            padding: 7px 13px;
+            border-radius: 8px;
+            font-size: 13.5px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .tab-btn:hover {
+            background: var(--bg-subtle);
+            color: var(--text-main);
+        }
+
+        .tab-btn.active {
+            background: var(--text-main);
+            color: #ffffff;
+            border-color: var(--text-main);
+        }
+
+        .tab-btn.empty-tab {
+            color: var(--text-muted);
+        }
+
+        .tab-btn.empty-tab.active {
+            background: var(--text-secondary);
+            border-color: var(--text-secondary);
+            color: #ffffff;
+        }
+
+        /* Tab Content Panels */
+        .tab-panel {
+            display: none;
+        }
+
+        .tab-panel.active {
+            display: block;
+        }
+
+        /* Sections & Cards */
+        .section-block {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 22px 24px;
+            margin-bottom: 22px;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+        }
+
+        h2 {
+            font-size: 19px;
+            font-weight: 600;
+            color: var(--text-main);
+            margin-bottom: 6px;
+            letter-spacing: -0.01em;
+        }
+
+        h3 {
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--text-main);
+            margin-top: 20px;
+            margin-bottom: 10px;
+        }
+
+        .section-desc {
+            font-size: 14px;
+            color: var(--text-secondary);
+            margin-bottom: 16px;
+        }
+
+        /* Search filter in main table */
+        .filter-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 14px;
+        }
+
+        .search-input {
+            padding: 8px 12px;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            font-size: 14px;
+            width: 100%;
+            max-width: 340px;
+            color: var(--text-main);
+            background: var(--bg-page);
+        }
+
+        .search-input:focus {
+            outline: none;
+            border-color: var(--accent-blue);
+            background: #ffffff;
+        }
+
+        /* Tables (clean minimalist style like screenshot) */
+        .table-wrap {
+            overflow-x: auto;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            margin-bottom: 14px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+            font-size: 14px;
+        }
+
+        thead {
+            background-color: #f8fafc;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        th {
+            padding: 10px 14px;
+            font-weight: 600;
+            color: var(--text-muted);
+            font-size: 12.5px;
+            text-transform: none;
+            white-space: nowrap;
+        }
+
+        td {
+            padding: 11px 14px;
+            border-bottom: 1px solid var(--border-color);
+            vertical-align: top;
+            color: var(--text-main);
+        }
+
+        tbody tr:last-child td {
+            border-bottom: none;
+        }
+
+        tbody tr:hover {
+            background-color: #f8fafc;
+        }
+
+        .pin-cell {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-weight: 600;
+            font-size: 13.5px;
+            color: var(--text-main);
+            white-space: nowrap;
+        }
+
+        code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            background: var(--code-bg);
+            color: var(--code-text);
+            padding: 2px 6px;
+            border-radius: 5px;
+            font-size: 13px;
+        }
+
+        /* Status Badges */
+        .badge {
+            display: inline-block;
+            padding: 2px 9px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .badge-use {
+            background: var(--badge-green-bg);
+            color: var(--badge-green-text);
+        }
+
+        .badge-no {
+            background: var(--badge-red-bg);
+            color: var(--badge-red-text);
+        }
+
+        .badge-spare {
+            background: var(--badge-gray-bg);
+            color: var(--badge-gray-text);
+        }
+
+        .node-tag {
+            display: inline-block;
+            padding: 3px 9px;
+            border-radius: 6px;
+            font-size: 12.5px;
+            font-weight: 500;
+            background: var(--accent-blue-soft);
+            color: var(--accent-blue);
+            white-space: nowrap;
+        }
+
+        /* ASCII / Wiring Diagrams */
+        .ascii-box {
+            background: #0f172a;
+            color: #e2e8f0;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 13px;
+            line-height: 1.5;
+            padding: 14px 16px;
+            border-radius: 8px;
+            overflow-x: auto;
+            margin: 12px 0;
+        }
+
+        /* Lists & Steps */
+        ul.clean-list, ol.clean-list {
+            padding-left: 20px;
+            margin: 10px 0;
+            color: var(--text-main);
+        }
+
+        ul.clean-list li, ol.clean-list li {
+            margin-bottom: 6px;
+        }
+
+        .callout-note {
+            background: var(--bg-subtle);
+            border-left: 3px solid var(--accent-blue);
+            padding: 11px 14px;
+            border-radius: 0 8px 8px 0;
+            font-size: 13.5px;
+            color: var(--text-secondary);
+            margin-top: 12px;
+        }
+
+        /* Visual hardware cards (SVG schematic diagrams embedded offline) */
+        .visual-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            gap: 16px;
+            margin: 16px 0;
+        }
+
+        .visual-card {
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            background: #ffffff;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .visual-card svg {
+            width: 100%;
+            height: 160px;
+            background: #f8fafc;
+            border-bottom: 1px solid var(--border-color);
+            display: block;
+        }
+
+        .visual-card-body {
+            padding: 12px 14px;
+        }
+
+        .visual-card-title {
+            font-weight: 600;
+            font-size: 14px;
+            margin-bottom: 4px;
+            color: var(--text-main);
+        }
+
+        .visual-card-caption {
+            font-size: 12.5px;
+            color: var(--text-secondary);
+        }
+
+        /* Empty placeholder tab */
+        .empty-state {
+            background: var(--bg-card);
+            border: 1px dashed var(--border-color);
+            border-radius: 12px;
+            padding: 48px 24px;
+            text-align: center;
+            color: var(--text-muted);
+        }
+
+        .empty-state h3 {
+            margin-top: 0;
+            color: var(--text-secondary);
+        }
+
+        @media (max-width: 640px) {
+            .section-block {
+                padding: 16px;
+            }
+            h1 {
+                font-size: 21px;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="page-header">
+        <div class="subtitle">ESP32-S3-DevKitC-1 N16R8 · Плата расширения GPIO · Сводная распиновка и схемы узлов · Источник и внесение изменений: <a href="https://github.com/EvilAdmins/test/blob/main/docs/распиновка.md" target="_blank" style="color:var(--accent-blue);">docs/распиновка.md</a> (EvilAdmins/test)</div>
+        <h1>Распиновка и схемы подключения</h1>
+        <div class="warning-banner">
+            <span class="warning-icon">⚠️</span>
+            <div>
+                На <strong>N16R8 (octal PSRAM)</strong> <code>GPIO35–37</code> недоступны; <code>GPIO0 / 3 / 45 / 46</code> — strapping, не используем; <code>GPIO19 / 20</code> — USB; <code>GPIO43 / 44</code> — UART0 (лог). Все пины ниже выведены через плату расширения GPIO.
+            </div>
+        </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="tabs-bar" role="tablist">
+        <button class="tab-btn active" onclick="openTab(event, 'tab-all')">Общая распиновка</button>
+        <button class="tab-btn empty-tab" onclick="openTab(event, 'tab-1')">1. Питание</button>
+        <button class="tab-btn empty-tab" onclick="openTab(event, 'tab-2')">2. РМ2м и PZEM-004T</button>
+        <button class="tab-btn empty-tab" onclick="openTab(event, 'tab-3')">3. Клапаны и управление</button>
+        <button class="tab-btn empty-tab" onclick="openTab(event, 'tab-4')">4. Температура (DS18B20 + PT1000)</button>
+        <button class="tab-btn empty-tab" onclick="openTab(event, 'tab-5')">5. Поток (YF-S201) и давление</button>
+        <button class="tab-btn empty-tab" onclick="openTab(event, 'tab-6')">6. Пролив (KonNaD + HD-38)</button>
+        <button class="tab-btn empty-tab" onclick="openTab(event, 'tab-7')">7. Дисплей OLED и SPI/SD</button>
+    </div>
+
+    <!-- TAB 0: ОБЩАЯ РАСПИНОВКА (ALL DATA CONSOLIDATED HERE) -->
+    <div id="tab-all" class="tab-panel active">
+
+        <!-- 1. Главная сводная таблица пинов -->
+        <div class="section-block">
+            <div class="filter-row">
+                <div>
+                    <h2>Силовые и сигнальные пины ESP32-S3</h2>
+                    <p class="section-desc" style="margin-bottom:0;">Полная сводка задействованных выводов контроллера, сверенная с <code>распиновка.md</code>.</p>
+                </div>
+                <input type="text" id="pinSearch" class="search-input" placeholder="Поиск по GPIO, датчику или узлу..." onkeyup="filterPins()">
+            </div>
+
+            <div class="table-wrap">
+                <table id="pinsTable">
+                    <thead>
+                        <tr>
+                            <th>Пин ESP32</th>
+                            <th>Подключение</th>
+                            <th>Роль</th>
+                            <th>Узел</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="pin-cell">GPIO1</td>
+                            <td>РМ2м, клемма «Разгон» (через оптореле платы расширения)</td>
+                            <td>включение/выключение режима разгона РМ2м</td>
+                            <td><span class="node-tag">РМ2м →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO2</td>
+                            <td>РМ2м, клемма «Пауза» (через оптореле платы расширения)</td>
+                            <td>пауза отбора: РМ2м снимает мощность</td>
+                            <td><span class="node-tag">РМ2м →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO4</td>
+                            <td>Шина DS18B20 (датчики параллельно, подтяжка 4,7 кОм к 3,3 В)</td>
+                            <td>температуры: ТСА, куб, вода вых. №1, вода вых. №2 (4 шт.; царговые точки — только PT1000)</td>
+                            <td><span class="node-tag">Температура →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO5</td>
+                            <td>YF-S201, сигнальный провод (жёлтый)</td>
+                            <td>импульсы расхода воды охлаждения</td>
+                            <td><span class="node-tag">Поток/Давление →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO6</td>
+                            <td>Датчик давления, выход 0–3,3 В (<code>ADC1_CH5</code>)</td>
+                            <td>давление в кубе</td>
+                            <td><span class="node-tag">Поток/Давление →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO7</td>
+                            <td>Зуммер (через транзисторный ключ)</td>
+                            <td>тревоги и сигналы</td>
+                            <td><span class="node-tag">Клапаны/Упр. →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO8</td>
+                            <td>OLED SSD1306 — SDA (I2C)</td>
+                            <td>дисплей</td>
+                            <td><span class="node-tag">OLED/SPI →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO9</td>
+                            <td>OLED SSD1306 — SCL (I2C)</td>
+                            <td>дисплей</td>
+                            <td><span class="node-tag">OLED/SPI →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO10</td>
+                            <td>Клапан отбора НЗ, узел №1 (через оптореле, катушка 12/5 В)</td>
+                            <td>отбор голов — узел на царге пастеризации</td>
+                            <td><span class="node-tag">Клапаны/Упр. →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO11</td>
+                            <td>Клапан отбора НЗ, узел №2 (через оптореле, катушка 12/5 В)</td>
+                            <td>отбор тела — узел над основной царгой</td>
+                            <td><span class="node-tag">Клапаны/Упр. →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO12</td>
+                            <td>EZ31865 №1 (MAX31865) — CS</td>
+                            <td>«Царга 1 (верх)» PT1000, SPI общая с SD-картой (SCK 38 / MISO 39 / MOSI 40), через EZDriver Connector</td>
+                            <td><span class="node-tag">Температура →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO13</td>
+                            <td>EZ31865 №2 (MAX31865) — CS</td>
+                            <td>«Царга 2 (низ)» PT1000, SPI общая с SD-картой, через EZDriver Connector</td>
+                            <td><span class="node-tag">Температура →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO14</td>
+                            <td>Лента протечки KonNaD → HD-38 (DO) — зона 1 (внешняя подтяжка 100 кОм к 3,3 В)</td>
+                            <td>периметр основания колонны: вода — аварийный стоп</td>
+                            <td><span class="node-tag">Пролив →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO15</td>
+                            <td>Кнопка «Старт/Стоп» (на GND, внутренняя подтяжка)</td>
+                            <td>локальное управление</td>
+                            <td><span class="node-tag">Клапаны/Упр. →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO16</td>
+                            <td>Реле клапана воды охлаждения (опционально)</td>
+                            <td>перекрытие воды по аварии</td>
+                            <td><span class="node-tag">Клапаны/Упр. →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO17</td>
+                            <td>PZEM-004T — TX PZEM → RX ESP32 (UART1)</td>
+                            <td>приём данных мощности</td>
+                            <td><span class="node-tag">РМ2м/PZEM →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO18</td>
+                            <td>PZEM-004T — RX PZEM ← TX ESP32 (UART1)</td>
+                            <td>запросы к PZEM</td>
+                            <td><span class="node-tag">РМ2м/PZEM →</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GPIO38 / 39 / 40</td>
+                            <td>Общая шина SPI: SCK (38), MISO (39), MOSI (40)</td>
+                            <td>EZ31865 №1/№2 (PT1000) и SD-карта</td>
+                            <td><span class="node-tag">OLED/SPI →</span></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Визуальная карточка распиновки контроллера и ключевых узлов -->
+            <div class="visual-grid">
+                <div class="visual-card">
+                    <svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg">
+                        <rect x="115" y="14" width="130" height="152" rx="8" fill="#1e293b"/>
+                        <rect x="135" y="24" width="90" height="58" rx="4" fill="#94a3b8"/>
+                        <text x="180" y="56" font-family="monospace" font-size="11" fill="#0f172a" text-anchor="middle" font-weight="bold">ESP32-S3 N16R8</text>
+                        <rect x="160" y="146" width="40" height="22" rx="2" fill="#cbd5e1"/>
+                        <text x="180" y="160" font-family="monospace" font-size="9" fill="#0f172a" text-anchor="middle">USB</text>
+                        <!-- Left pins -->
+                        <g font-family="monospace" font-size="9" fill="#334155" text-anchor="end">
+                            <text x="108" y="36">3V3 · Шины/Датчики</text>
+                            <text x="108" y="52">GPIO4 · DS18B20 (4x)</text>
+                            <text x="108" y="68">GPIO5 · YF-S201</text>
+                            <text x="108" y="84">GPIO6 · Давление</text>
+                            <text x="108" y="100">GPIO7 · Зуммер</text>
+                            <text x="108" y="116">GPIO15 · Старт/Стоп</text>
+                            <text x="108" y="132">GPIO16 · Клапан воды</text>
+                            <text x="108" y="148">GPIO17/18 · PZEM UART</text>
+                        </g>
+                        <!-- Right pins -->
+                        <g font-family="monospace" font-size="9" fill="#334155" text-anchor="start">
+                            <text x="252" y="36">5V · БП 5В / PZEM</text>
+                            <text x="252" y="52">GPIO1/2 · РМ2м Разг/Пауза</text>
+                            <text x="252" y="68">GPIO8/9 · OLED I2C</text>
+                            <text x="252" y="84">GPIO10/11 · Клапаны НЗ</text>
+                            <text x="252" y="100">GPIO12/13 · CS PT1000</text>
+                            <text x="252" y="116">GPIO14 · Пролив HD-38</text>
+                            <text x="252" y="132">GPIO38-40 · SPI Шина</text>
+                            <text x="252" y="148">GPIO35-37 · Octal PSRAM!</text>
+                        </g>
+                    </svg>
+                    <div class="visual-card-body">
+                        <div class="visual-card-title">Карта пинов ESP32-S3-DevKitC-1 N16R8</div>
+                        <div class="visual-card-caption">Распределение линий управления, I2C, SPI и UART через плату расширения.</div>
+                    </div>
+                </div>
+
+                <div class="visual-card">
+                    <svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg">
+                        <rect x="20" y="30" width="95" height="120" rx="6" fill="#0f172a"/>
+                        <text x="67" y="55" font-family="monospace" font-size="11" fill="#38bdf8" text-anchor="middle" font-weight="bold">PZEM-004T v3</text>
+                        <text x="67" y="75" font-family="monospace" font-size="9" fill="#e2e8f0" text-anchor="middle">5V ──► 5V ESP32</text>
+                        <text x="67" y="92" font-family="monospace" font-size="9" fill="#e2e8f0" text-anchor="middle">GND ──► GND</text>
+                        <text x="67" y="109" font-family="monospace" font-size="9" fill="#fde047" text-anchor="middle">TX ──► GPIO17</text>
+                        <text x="67" y="126" font-family="monospace" font-size="9" fill="#4ade80" text-anchor="middle">RX ──► GPIO18</text>
+                        <circle cx="155" cy="90" r="24" fill="none" stroke="#334155" stroke-width="6"/>
+                        <text x="155" y="93" font-family="monospace" font-size="9" fill="#0f172a" text-anchor="middle" font-weight="bold">CT 100A</text>
+                        <line x1="115" y1="75" x2="135" y2="75" stroke="#ef4444" stroke-width="2"/>
+                        <line x1="115" y1="105" x2="135" y2="105" stroke="#0f172a" stroke-width="2"/>
+                        <rect x="205" y="30" width="135" height="120" rx="6" fill="#eff6ff" stroke="#93c5fd"/>
+                        <text x="272" y="55" font-family="sans-serif" font-size="12" fill="#1e3a8a" text-anchor="middle" font-weight="bold">РМ2м + ТЭН (~3 кВт)</text>
+                        <text x="272" y="80" font-family="monospace" font-size="10" fill="#1e293b" text-anchor="middle">GPIO1 ──► Оптореле «Разгон»</text>
+                        <text x="272" y="100" font-family="monospace" font-size="10" fill="#1e293b" text-anchor="middle">GPIO2 ──► Оптореле «Пауза»</text>
+                        <text x="272" y="125" font-family="sans-serif" font-size="10" fill="#475569" text-anchor="middle">220В через Автомат + УЗО</text>
+                    </svg>
+                    <div class="visual-card-body">
+                        <div class="visual-card-title">Силовой узел: РМ2м и PZEM-004T v3</div>
+                        <div class="visual-card-caption">Управление режимами разгона/паузы и контроль мощности ТЭНа по UART1.</div>
+                    </div>
+                </div>
+
+                <div class="visual-card">
+                    <svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg">
+                        <rect x="20" y="25" width="145" height="130" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+                        <text x="92" y="45" font-family="sans-serif" font-size="11" fill="#0f172a" text-anchor="middle" font-weight="bold">BTT EZ31865 (4-Wire)</text>
+                        <rect x="42" y="56" width="100" height="36" rx="4" fill="#dc2626"/>
+                        <g fill="#ffffff" font-family="monospace" font-size="9" text-anchor="middle">
+                            <rect x="49" y="64" width="16" height="20" fill="#991b1b"/><text x="57" y="77">1:OFF</text>
+                            <rect x="71" y="64" width="16" height="20" fill="#991b1b"/><text x="79" y="77">2:OFF</text>
+                            <rect x="93" y="64" width="16" height="20" fill="#991b1b"/><text x="101" y="77">3:OFF</text>
+                            <rect x="115" y="64" width="16" height="20" fill="#16a34a"/><text x="123" y="77">4:ON</text>
+                        </g>
+                        <text x="92" y="112" font-family="monospace" font-size="9" fill="#334155" text-anchor="middle">ref = 4300 Ом (PT1000)</text>
+                        <text x="92" y="128" font-family="monospace" font-size="9" fill="#334155" text-anchor="middle">CS1: GPIO12 · CS2: GPIO13</text>
+                        <text x="92" y="143" font-family="monospace" font-size="9" fill="#334155" text-anchor="middle">SPI: 38 / 39 / 40</text>
+
+                        <rect x="185" y="25" width="155" height="130" rx="6" fill="#fefce8" stroke="#fde047"/>
+                        <text x="262" y="45" font-family="sans-serif" font-size="11" fill="#854d0e" text-anchor="middle" font-weight="bold">Пролив: KonNaD → HD-38</text>
+                        <text x="262" y="68" font-family="monospace" font-size="9" fill="#0f172a" text-anchor="middle">Лента KonNaD ──► WAGO 221</text>
+                        <text x="262" y="86" font-family="monospace" font-size="9" fill="#0f172a" text-anchor="middle">WAGO ──► XH2.54-2P (HD-38)</text>
+                        <text x="262" y="106" font-family="monospace" font-size="9" fill="#166534" text-anchor="middle">DO ──► GPIO14 (100кОм к 3V3)</text>
+                        <text x="262" y="124" font-family="monospace" font-size="9" fill="#991b1b" text-anchor="middle">AO ──► НЕ ПОДКЛЮЧАТЬ</text>
+                        <text x="262" y="142" font-family="monospace" font-size="9" fill="#475569" text-anchor="middle">Антидребезг: 500 мс</text>
+                    </svg>
+                    <div class="visual-card-body">
+                        <div class="visual-card-title">Позиции DIP EZ31865 и схема пролива</div>
+                        <div class="visual-card-caption">Конфигурация 4-wire PT1000 и стыковка ленты KonNaD без пайки.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. Сводка и распределение шин питания (Раздел 1) -->
+        <div class="section-block">
+            <h2>1. Питание системы и распределение шин</h2>
+            <p class="section-desc">Все слаботочные датчики и интерфейсы согласованы с 3,3-вольтовой логикой ESP32-S3.</p>
+
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Шина</th>
+                            <th>Источник</th>
+                            <th>Потребители</th>
+                            <th>Примечания по монтажу</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="pin-cell">5V</td>
+                            <td>БП 5 В / 2 А (или порт USB)</td>
+                            <td>ESP32-S3 (пин <code>5V</code>), модуль PZEM-004T v3 (<code>5V</code>), OLED VCC (или 3,3 В), катушки оптореле 5 В</td>
+                            <td>Обязательна общая земля <code>GND</code> между БП 5 В, ESP32-S3 и цифровой частью PZEM-004T.</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">3V3</td>
+                            <td>Стабилизатор платы ESP32-S3 (<code>3V3</code>)</td>
+                            <td>DS18B20 (4 шт.), YF-S201, датчик давления, EZ31865 №1 и №2 (<code>VIO</code>), HD-38 (<code>+</code>), OLED SSD1306</td>
+                            <td>Подтяжка 4,7 кОм на <code>GPIO4</code> и 100 кОм на <code>GPIO14</code> подключаются строго к <code>3V3</code>.</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">12V / 24V</td>
+                            <td>Отдельный БП (по номиналу катушек)</td>
+                            <td>Катушки НЗ-клапанов отбора №1 и №2 (12 В или 5 В), клапан воды охлаждения, схема управления РМ2м (по паспорту РМ2м)</td>
+                            <td>Коммутируется исключительно через сухие контакты/оптореле платы расширения без гальванической связи с 3,3 В.</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">220V AC</td>
+                            <td>Сеть через автомат и УЗО</td>
+                            <td>Силовой вход РМ2м → ТЭН (до ~3 кВт), токовый трансформатор и вход L/N PZEM-004T</td>
+                            <td>Монтаж силовых цепей выполнять отдельным жгутом вдали от сигнальных линий датчиков.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- 3. РМ2м и PZEM-004T (Раздел 2) -->
+        <div class="section-block">
+            <h2>2. Управление мощностью (РМ2м) и мониторинг (PZEM-004T v3)</h2>
+            <p class="section-desc">ESP32-S3 формирует дискретные команды управления для РМ2м через оптореле и считывает реальную мощность ТЭНа по UART1.</p>
+
+            <h3>Контакты РМ2м → плата расширения ESP32-S3</h3>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Клемма РМ2м</th>
+                            <th>Пин ESP32</th>
+                            <th>Канал развязки</th>
+                            <th>Логика работы</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>«Разгон»</strong></td>
+                            <td class="pin-cell">GPIO1</td>
+                            <td>Оптореле платы расширения</td>
+                            <td>Замыкание клеммы включает режим разгона (полная мощность ТЭНа для выхода колонны на режим).</td>
+                        </tr>
+                        <tr>
+                            <td><strong>«Пауза»</strong></td>
+                            <td class="pin-cell">GPIO2</td>
+                            <td>Оптореле платы расширения</td>
+                            <td>Замыкание клеммы снимает мощность (пауза отбора или аварийный стоп по протечке/давлению/потоку).</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="callout-note">
+                <strong>Важно:</strong> плавную стабилизацию/регулировку мощности выполняет сам РМ2м (ручная уставка или его штатная автоматика). Нагрузку (ТЭН до ~3 кВт) коммутировать только через силовые клеммы РМ2м; питание сети подавать через автоматический выключатель и УЗО.
+            </div>
+
+            <h3>Модуль PZEM-004T v3 → ESP32-S3 (UART1)</h3>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Контакт PZEM-004T</th>
+                            <th>Куда подключать</th>
+                            <th>Назначение</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="pin-cell">5V</td>
+                            <td><code>5V</code> (БП 5 В / ESP32)</td>
+                            <td>Питание оптоизолированного UART-интерфейса PZEM</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GND</td>
+                            <td><code>GND</code> ESP32</td>
+                            <td>Общий провод интерфейса UART1 (общая земля 5 В)</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">TX</td>
+                            <td class="pin-cell">GPIO17 (RX ESP32)</td>
+                            <td>Приём данных: напряжение (В), ток (А), мощность (Вт), энергия (кВт·ч)</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">RX</td>
+                            <td class="pin-cell">GPIO18 (TX ESP32)</td>
+                            <td>Отправка запросов опроса от ESP32 к PZEM</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">L / N и катушка CT</td>
+                            <td>Сеть 220 В до ТЭНа</td>
+                            <td>Через токовую катушку проходит весь ток ТЭНа</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- 4. Клапаны отбора, клапан воды, кнопка и зуммер (Раздел 3) -->
+        <div class="section-block">
+            <h2>3. Клапаны отбора (НЗ), клапан воды, кнопка и зуммер</h2>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Устройство</th>
+                            <th>Пин ESP32</th>
+                            <th>Промежуточный каскад</th>
+                            <th>Логика и назначение</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>Клапан отбора №1 (головы)</strong></td>
+                            <td class="pin-cell">GPIO10</td>
+                            <td>Оптореле платы расширения (катушка 12 В или 5 В)</td>
+                            <td>Нормально закрытый (НЗ). Узел на царге пастеризации. <code>HIGH</code> = катушка под напряжением, клапан открыт.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Клапан отбора №2 (тело)</strong></td>
+                            <td class="pin-cell">GPIO11</td>
+                            <td>Оптореле платы расширения (катушка 12 В или 5 В)</td>
+                            <td>Нормально закрытый (НЗ). Узел над основной царгой. <code>HIGH</code> = катушка под напряжением, клапан открыт.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Клапан воды охлаждения</strong></td>
+                            <td class="pin-cell">GPIO16</td>
+                            <td>Реле (опционально)</td>
+                            <td>Перекрытие подачи воды охлаждения по аварии / завершению процесса.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Кнопка «Старт / Стоп»</strong></td>
+                            <td class="pin-cell">GPIO15</td>
+                            <td>Прямое подключение на GND (внутренняя подтяжка)</td>
+                            <td>Локальное управление; также используется для снятия тревоги протечки <strong>ПОСЛЕ</strong> просушки ленты (команда <code>stop</code> сбрасывает флаг <code>leak1</code>).</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Зуммер</strong></td>
+                            <td class="pin-cell">GPIO7</td>
+                            <td>Транзисторный ключ</td>
+                            <td>Звуковая индикация тревог и технологических сигналов.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="callout-note">
+                <strong>Безопасность НЗ-логики клапанов:</strong> нет питания на катушке (авария, перезагрузка контроллера, пропадание воды или электричества) = нормально закрытые клапаны автоматически перекрывают отбор.
+            </div>
+        </div>
+
+        <!-- 5. Датчики температуры DS18B20 + PT1000 (Раздел 4) -->
+        <div class="section-block">
+            <h2>4. Датчики температуры: шина DS18B20 (4 шт.) + PT1000 (2 шт.)</h2>
+            <p class="section-desc">Измерение температуры разделено на две независимые подсистемы: 4 цифровых датчика DS18B20 на общей шине 1-Wire и 2 высокоточных платиновых датчика PT1000 в царге.</p>
+
+            <h3>Шина 1-Wire — датчики DS18B20 (4 шт. параллельно)</h3>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Провод DS18B20</th>
+                            <th>Подключение</th>
+                            <th>Примечание</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>Красный (VCC)</strong></td>
+                            <td class="pin-cell">3V3 ESP32</td>
+                            <td>Питание 3,3 В (не паразитное)</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Чёрный (GND)</strong></td>
+                            <td class="pin-cell">GND ESP32</td>
+                            <td>Общий провод</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Жёлтый (DATA)</strong></td>
+                            <td class="pin-cell">GPIO4</td>
+                            <td>Общая шина для всех 4 датчиков; один подтягивающий резистор <strong>4,7 кОм</strong> между <code>GPIO4</code> и <code>3V3</code></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="ascii-box">3V3 ──[резистор 4,7 кОм]──●── GPIO4 ──► DATA (все 4 датчика DS18B20 параллельно)</div>
+            <ul class="clean-list">
+                <li><strong>Порядок индексов на шине (<code>getTempCByIndex</code>):</strong> <code>0</code> — ТСА, <code>1</code> — куб, <code>2</code> — вода на выходе №1, <code>3</code> — вода на выходе №2.</li>
+                <li>Точки «Царга 1 (верх)» и «Царга 2 (низ)» — <strong>только PT1000</strong> через MAX31865 (BigTreeTech EZ31865), DS18B20 туда не подключаются.</li>
+            </ul>
+
+            <h3>Датчики PT1000 (4-wire) через BigTreeTech EZ31865 + EZDriver Connector</h3>
+            <p class="section-desc">Используются два модуля <strong>BTT EZ31865</strong> (чип MAX31865, опорный резистор <code>ref = 4300 Ом</code>, версия PT1000) в переходнике <strong>EZDriver Connector</strong>. В прошивке задан режим <code>MAX31865_4WIRE</code> (<code>init</code> в <code>main.cpp</code>; в библиотеке Adafruit <code>MAX31865_4WIRE = 0</code>).</p>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Сигнал EZ31865 / переходника</th>
+                            <th>Пин ESP32-S3</th>
+                            <th>Назначение и примечание</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="pin-cell">SCK</td>
+                            <td class="pin-cell">GPIO38</td>
+                            <td>Тактирование SPI (общая шина с SD-картой)</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">SDO (MISO)</td>
+                            <td class="pin-cell">GPIO39</td>
+                            <td>Данные от MAX31865 к ESP32 (общая шина SPI)</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">SDI (MOSI)</td>
+                            <td class="pin-cell">GPIO40</td>
+                            <td>Команды от ESP32 к MAX31865 (общая шина SPI)</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">CS №1</td>
+                            <td class="pin-cell">GPIO12</td>
+                            <td>Выбор чипа №1 — <strong>«Царга 1 (верх)»</strong> PT1000</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">CS №2</td>
+                            <td class="pin-cell">GPIO13</td>
+                            <td>Выбор чипа №2 — <strong>«Царга 2 (низ)»</strong> PT1000</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">VIO</td>
+                            <td class="pin-cell">3V3</td>
+                            <td>Перемычка VCC на модуле должна стоять в положении <strong>3,3 В</strong></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GND</td>
+                            <td class="pin-cell">GND</td>
+                            <td>Общий провод</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <ul class="clean-list">
+                <li><strong>Настройка DIP-переключателей на обоих модулях EZ31865 (перед установкой обесточить!):</strong> для 4-жильного кабеля PT1000 (<code>MAX31865_4WIRE</code>): <strong>1-OFF, 2-OFF, 3-OFF, 4-ON</strong>.</li>
+                <li>Справочно для 3-жильного (<code>MAX31865_3WIRE</code>): <code>1-OFF, 2-ON, 3-OFF, 4-ON</code>.</li>
+                <li>При сборке сверить фактическую раскладку ног переходника (StepStick) сигналам слота EZ по шелкографии <strong>EZDriver Connector</strong>.</li>
+            </ul>
+        </div>
+
+        <!-- 6. Датчик потока YF-S201 и датчик давления (Раздел 5) -->
+        <div class="section-block">
+            <h2>5. Датчик потока воды (YF-S201) и датчик давления в кубе</h2>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Датчик / Линия</th>
+                            <th>Контакт ESP32</th>
+                            <th>Параметры и логика</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>YF-S201: Красный (VCC)</strong></td>
+                            <td class="pin-cell">3V3 (допускает 3,3–5 В)</td>
+                            <td>Питание датчика Холла</td>
+                        </tr>
+                        <tr>
+                            <td><strong>YF-S201: Чёрный (GND)</strong></td>
+                            <td class="pin-cell">GND</td>
+                            <td>Общий провод</td>
+                        </tr>
+                        <tr>
+                            <td><strong>YF-S201: Жёлтый (Signal)</strong></td>
+                            <td class="pin-cell">GPIO5</td>
+                            <td>Частота импульсов ~7,5 имп/с на 1 л/мин. При падении расхода ниже порога заданное время → тревога и снятие мощности.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Давление (XGZP / MPX): VCC / GND</strong></td>
+                            <td class="pin-cell">3V3 / GND</td>
+                            <td>Питание аналогового датчика давления в кубе</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Давление: Аналоговый выход (OUT)</strong></td>
+                            <td class="pin-cell">GPIO6 (ADC1_CH5)</td>
+                            <td>Выход строго <strong>0–3,3 В</strong>. Калибровка в <code>config.h</code> (<code>PRESSURE_ZERO</code>, <code>PRESSURE_KPA_PER_V</code>). Превышение порога → тревога и пауза.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- 7. Датчик протечки (Раздел 6 — полный перенос деталей) -->
+        <div class="section-block">
+            <h2>6. Датчик протечки, зона 1 (лента KonNaD → модуль HD-38 → GPIO14)</h2>
+            <p class="section-desc">Одна зона (периметр основания колонны) · стык без пайки · прошивка <code>GPIO14</code> уже готова · зоны 2–3, MCP23017 и импульсное питание исключены.</p>
+
+            <h3>Контакты платы HD-38 (подписи слева направо: «+ − DO AO»)</h3>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Контакт платы HD-38</th>
+                            <th>Назначение</th>
+                            <th>Куда подключать</th>
+                            <th>Статус</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="pin-cell">«+»</td>
+                            <td>Питание 3,3–5 В</td>
+                            <td class="pin-cell">3V3 ESP32 (3,3 В)</td>
+                            <td><span class="badge badge-use">Используется</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">«−»</td>
+                            <td>Земля</td>
+                            <td class="pin-cell">GND ESP32</td>
+                            <td><span class="badge badge-use">Используется</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">«DO»</td>
+                            <td>Цифровой выход тревоги</td>
+                            <td class="pin-cell">GPIO14 (PIN_LEAK_1, config.h)</td>
+                            <td><span class="badge badge-use">Используется</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">«AO»</td>
+                            <td>Аналоговый выход</td>
+                            <td><strong>НЕ ПОДКЛЮЧАТЬ</strong></td>
+                            <td><span class="badge badge-no">Не подключать</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">«Гнездо ленты» (1–2)</td>
+                            <td>Белое/чёрное 2-pin гнездо XH2.54</td>
+                            <td>Вилка пигтейла XH2.54-2P от ленты KonNaD</td>
+                            <td><span class="badge badge-use">Используется</span></td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">Штатный зонд (2 стержня)</td>
+                            <td>Точечный датчик из комплекта HD-38</td>
+                            <td>Не подключается (остаётся в запасе)</td>
+                            <td><span class="badge badge-spare">Не используется</span></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <h3>Цепочка ленты KonNaD и цепь GPIO14</h3>
+            <div class="ascii-box">Лента KonNaD, «провод 1» ──► WAGO 221 №1 ──► «провод 1» пигтейла XH2.54-2P ──► «Гнездо ленты», контакт 1
+Лента KonNaD, «провод 2» ──► WAGO 221 №2 ──► «провод 2» пигтейла XH2.54-2P ──► «Гнездо ленты», контакт 2
+
+3V3 ──[резистор 100 кОм]──●── GPIO14 ──► контакт «DO» платы HD-38</div>
+
+            <ul class="clean-list">
+                <li><strong>Монтаж ленты:</strong> полярность проводов не важна; зачистить концы на ~10 мм. Второй конец жёлтого кабеля закрыт термоусадкой — <strong>резать и расплетать нельзя</strong>. Крепить клипсами (арт. <code>1005009503451073</code>, вариант «3meter fixed clip») на <strong>2–3 мм над полом, не на металл</strong>.</li>
+                <li><strong>Логика работы:</strong> подтяжка <strong>100 кОм</strong> к 3,3 В сохраняется (выход DO у LM393 — открытый коллектор). Сухо: <code>GPIO14 = HIGH</code> («сухо»). Мокро: DO тянет <code>GPIO14</code> к GND → <code>LOW</code> дольше 500 мс (<code>LEAK_DEBOUNCE_MS = 500</code>) → <code>emergencyStop</code> «ПРОТЕЧКА: периметр основания» (клапаны отбора закрыть, воду открыть, РМ2м на паузу, зуммер).</li>
+                <li><strong>Снятие тревоги и подстройка:</strong> кнопка <strong>«Стоп»</strong> (<code>GPIO15</code>) только <strong>ПОСЛЕ</strong> просушки ленты. Порог настраивается синим подстроечником на HD-38 (сухо — светодиод DO погашен, мокро — горит). Если полярность ревизии обратная — меняется строка <code>config.h</code>: <code>LEAK_WET_STATE LOW → HIGH</code>.</li>
+            </ul>
+
+            <h3>Сборка (5 шагов) и проверка на стенде</h3>
+            <ol class="clean-list">
+                <li>Ленту KonNaD приклеить клипсами по периметру основания колонны (2–3 мм над полом, не на металл).</li>
+                <li>Зачистить «провод 1» и «провод 2» ленты на ~10 мм.</li>
+                <li>Соединить в <strong>WAGO №1</strong> «провод 1» ленты + «провод 1» пигтейла; в <strong>WAGO №2</strong> — «провод 2» ленты + «провод 2» пигтейла.</li>
+                <li>Вставить вилку пигтейла XH2.54-2P в «Гнездо ленты» платы HD-38 (вместо штатного зонда).</li>
+                <li>Подключить проводами Dupont «мама–мама» HD-38 к плате расширения: «+» → <code>3V3</code>, «−» → <code>GND</code>, «DO» → <code>GPIO14</code>, «AO» → <strong>не подключать</strong>.</li>
+            </ol>
+            <div class="callout-note">
+                <strong>Стендовая проверка:</strong> 1) Сухая лента → плитка «сухо»; 2) Капля воды на ленту → через ~0,5 с «ВОДА!» и аварийный стоп; 3) Подстроить чувствительность синим подстроечником на HD-38; 4) Просушить ленту → нажать кнопку «Стоп» → флаг тревоги <code>leak1</code> сброшен.
+            </div>
+        </div>
+
+        <!-- 8. Дисплей OLED SSD1306 и общая шина SPI (Раздел 7) -->
+        <div class="section-block">
+            <h2>7. Дисплей OLED SSD1306 (I2C) и общая шина SPI (SD + MAX31865)</h2>
+
+            <h3>Дисплей OLED SSD1306 (адрес I2C: <code>0x3C</code>)</h3>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Контакт OLED</th>
+                            <th>Контакт ESP32-S3</th>
+                            <th>Назначение</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="pin-cell">SDA</td>
+                            <td class="pin-cell">GPIO8</td>
+                            <td>Линия данных I2C</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">SCL</td>
+                            <td class="pin-cell">GPIO9</td>
+                            <td>Тактирование I2C</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">VCC</td>
+                            <td class="pin-cell">3V3 (или 5V)</td>
+                            <td>Питание дисплея</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">GND</td>
+                            <td class="pin-cell">GND</td>
+                            <td>Общий провод</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <p class="section-desc">На экран выводятся: Т куба, Т царги, Т ТСА, Т воды на выходе, расчётная скорость отбора, расход воды (л/мин), мощность и энергия от PZEM-004T, текущий режим и статус аварий.</p>
+
+            <h3>Общая шина SPI (модули EZ31865 и SD-карта)</h3>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Линия SPI</th>
+                            <th>Пин ESP32-S3</th>
+                            <th>Устройства на шине</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="pin-cell">SCK</td>
+                            <td class="pin-cell">GPIO38</td>
+                            <td>EZ31865 №1, EZ31865 №2, SD-карта</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">MISO (SDO)</td>
+                            <td class="pin-cell">GPIO39</td>
+                            <td>EZ31865 №1, EZ31865 №2, SD-карта</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">MOSI (SDI)</td>
+                            <td class="pin-cell">GPIO40</td>
+                            <td>EZ31865 №1, EZ31865 №2, SD-карта</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">CS №1</td>
+                            <td class="pin-cell">GPIO12</td>
+                            <td>EZ31865 №1 («Царга 1 — верх»)</td>
+                        </tr>
+                        <tr>
+                            <td class="pin-cell">CS №2</td>
+                            <td class="pin-cell">GPIO13</td>
+                            <td>EZ31865 №2 («Царга 2 — низ»)</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- EMPTY TABS (1-7 LEFT INTENTIONALLY EMPTY AS REQUESTED) -->
+    <div id="tab-1" class="tab-panel">
+        <div class="empty-state">
+            <h3>1. Питание</h3>
+            <p>Вся информация по шинам питания перенесена во вкладку <strong>«Общая распиновка»</strong>.</p>
+        </div>
+    </div>
+
+    <div id="tab-2" class="tab-panel">
+        <div class="empty-state">
+            <h3>2. РМ2м и PZEM-004T</h3>
+            <p>Вся информация по РМ2м и PZEM-004T перенесена во вкладку <strong>«Общая распиновка»</strong>.</p>
+        </div>
+    </div>
+
+    <div id="tab-3" class="tab-panel">
+        <div class="empty-state">
+            <h3>3. Клапаны и управление</h3>
+            <p>Вся информация по клапанам, кнопке и зуммеру перенесена во вкладку <strong>«Общая распиновка»</strong>.</p>
+        </div>
+    </div>
+
+    <div id="tab-4" class="tab-panel">
+        <div class="empty-state">
+            <h3>4. Температура (DS18B20 + PT1000)</h3>
+            <p>Вся информация по DS18B20 и PT1000 (EZ31865) перенесена во вкладку <strong>«Общая распиновка»</strong>.</p>
+        </div>
+    </div>
+
+    <div id="tab-5" class="tab-panel">
+        <div class="empty-state">
+            <h3>5. Поток (YF-S201) и давление</h3>
+            <p>Вся информация по датчикам потока и давления перенесена во вкладку <strong>«Общая распиновка»</strong>.</p>
+        </div>
+    </div>
+
+    <div id="tab-6" class="tab-panel">
+        <div class="empty-state">
+            <h3>6. Пролив (KonNaD + HD-38)</h3>
+            <p>Вся информация по датчику пролива перенесена во вкладку <strong>«Общая распиновка»</strong>.</p>
+        </div>
+    </div>
+
+    <div id="tab-7" class="tab-panel">
+        <div class="empty-state">
+            <h3>7. Дисплей OLED и SPI/SD</h3>
+            <p>Вся информация по дисплею OLED и шине SPI перенесена во вкладку <strong>«Общая распиновка»</strong>.</p>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    function openTab(evt, tabId) {
+        const panels = document.getElementsByClassName("tab-panel");
+        for (let i = 0; i < panels.length; i++) {
+            panels[i].classList.remove("active");
+        }
+        const buttons = document.getElementsByClassName("tab-btn");
+        for (let i = 0; i < buttons.length; i++) {
+            buttons[i].classList.remove("active");
+        }
+        document.getElementById(tabId).classList.add("active");
+        evt.currentTarget.classList.add("active");
+    }
+
+    function filterPins() {
+        const input = document.getElementById("pinSearch");
+        const filter = input.value.toLowerCase();
+        const table = document.getElementById("pinsTable");
+        const tr = table.getElementsByTagName("tr");
+        for (let i = 1; i < tr.length; i++) {
+            const text = tr[i].textContent || tr[i].innerText;
+            tr[i].style.display = text.toLowerCase().indexOf(filter) > -1 ? "" : "none";
+        }
+    }
+</script>
+</body>
+</html>
