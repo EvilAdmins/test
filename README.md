@@ -45,6 +45,7 @@ MicroSD + Часы (RTC)	Хранят журнал событий, настро�
 Схемы подключения и подробная распиновка лежат в папке docs/.
 
 **Список оборудования https://eviladmins.github.io/avtomatika-ui/oborudovanie.html**
+
 **Распиновка и схемы подключения :https://eviladmins.github.io/avtomatika-ui/pinout.html**
 
 # 📂 Что где лежит в проекте
