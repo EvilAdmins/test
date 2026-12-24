@@ -1010,7 +1010,6 @@ void setup() {
   pinMode(PIN_WATER_VALVE, OUTPUT);
   waterValveApply(false);               // НО-клапан воды: без питания = ОТКРЫТ (вода идёт)
   pinMode(PIN_BUZZER, OUTPUT);      digitalWrite(PIN_BUZZER, LOW);
-  pinMode(PIN_BTN, INPUT_PULLUP);
   pinMode(PIN_LEAK_1, INPUT);          // лента Aquatrack: ВНЕШНЯЯ подтяжка 100 кОм к 3,3 В (без внутренней)
 
   Wire.begin(OLED_SDA, OLED_SCL);
@@ -1054,14 +1053,6 @@ void loop() {
   selectionDose();   // дозирование отбора: головы/пастеризация/тело + цели объёма
   if (!alarm && running) {
     rect_process();
-  }
-  // ---------- Кнопка Старт/Стоп: короткое нажатие = пауза отбора ----------
-  // Антидребезг таймером вместо delay(300): раньше loop() блокировался на 300 мс
-  // при каждом нажатии (дозирование и датчики в это время не тикали).
-  static uint32_t btnLast = 0;
-  if (digitalRead(PIN_BTN) == LOW && now - btnLast >= 300) {
-    btnLast = now;
-    rm2mPause(!pauseOn);
   }
   if (now - lastLcd >= 500) { lastLcd = now; drawLcd(); }
   // ---------- Облако (MQTT): поддержка связи + телеметрия ----------
