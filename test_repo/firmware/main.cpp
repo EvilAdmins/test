@@ -10,7 +10,7 @@
 #include <DallasTemperature.h>
 #include <Adafruit_MAX31865.h>          // PT1000 (царга верх/низ) через MAX31865
 #include <PZEM004Tv30.h>
-#include <Adafruit_SSD1306.h>
+#include <Adafruit_ST7789.h>            // TFT ST7789 2.0" 240×320 (SPI) — с Сессии 35 вместо OLED SSD1306
 #include <RTClib.h>                    // DS3231 — часы реального времени (I2C)
 #include <SPI.h>
 #include <SD.h>                        // MicroSD — журнал на карте (SPI)
@@ -35,7 +35,7 @@ Adafruit_MAX31865 rtdTs2(PIN_RTD_TS2_CS);
 bool rtdOk = false;                    // ответили ли оба MAX31865 при старте
 uint8_t rtdFault = 0;                  // последняя ошибка RTD (обрыв/КЗ)
 PZEM004Tv30 pzem(Serial1, PZEM_RX, PZEM_TX);
-Adafruit_SSD1306 oled(128, 64, &Wire, -1);
+Adafruit_ST7789 tft(&SPI, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);  // общий SPI с SD/MAX31865
 RTC_DS3231 rtc;                        // DS3231 на той же шине I2C (адрес 0x68)
 bool rtcOk = false;                    // ответила ли RTC при старте
 bool sdOk = false;                     // смонтирована ли карта MicroSD
@@ -456,29 +456,28 @@ void rect_process() {
 
 // ---------- Дисплей ----------
 void drawLcd() {
-  oled.clearDisplay();
-  oled.setTextColor(SSD1306_WHITE);
-  oled.setTextSize(1);
-  oled.setCursor(0, 0);
-  oled.printf("RECT P=%.0fW %.2fkWh %.1fl\n",
+  tft.fillScreen(ST77XX_BLACK);
+  tft.setTextColor(ST77XX_WHITE);
+  tft.setTextSize(1);
+  tft.setCursor(0, 0);
+  tft.printf("RECT P=%.0fW %.2fkWh %.1fl\n",
     pzemOk ? powerW : 0.0f, pzemOk ? energyKwh : 0.0f, waterLitres);
-  oled.printf("Kub:%5.1f Ts1:%5.1f\n", tCube, tTsarga);
-  oled.printf("Ts2:%5.1f TCA:%5.1f\n", tSteam, tTca);
-  oled.printf("W1:%5.1f W2:%5.1f\n", tWater1, tWater2);
-  oled.printf("P:%4.1fkPa %4.1fl/min\n", pressureKpa, flowLmin);
+  tft.printf("Kub:%5.1f Ts1:%5.1f\n", tCube, tTsarga);
+  tft.printf("Ts2:%5.1f TCA:%5.1f\n", tSteam, tTca);
+  tft.printf("W1:%5.1f W2:%5.1f\n", tWater1, tWater2);
+  tft.printf("P:%4.1fkPa %4.1fl/min\n", pressureKpa, flowLmin);
   float tW = NAN;
   if (!isnan(tWater1) && !isnan(tWater2)) tW = tWater1 > tWater2 ? tWater1 : tWater2;
-  oled.printf("WaterV:%s %.1fC\n",                       // состояние клапана воды (НО)
+  tft.printf("WaterV:%s %.1fC\n",                       // состояние клапана воды (НО)
     wMode == W_AUTO ? String(wPower ? "AUTO-CL" : "AUTO-OP").c_str()
                     : (wMode == W_MAN_ON ? "MAN-CL" : "MAN-OP"), isnan(tW) ? 0.0f : tW);
-  oled.printf("%s%s H%d B%d %.0fml/h\n",                 // фаза отбора и клапаны
+  tft.printf("%s%s H%d B%d %.0fml/h\n",                 // фаза отбора и клапаны
     selPhase == SEL_HEADS ? "HEADS" : selPhase == SEL_BODY ? "BODY" : "SEL-",
     (selPhase == SEL_BODY && pastOn) ? "+PAST" : "",
     (int)valveHeadsOpen, (int)valveBodyOpen, selectionRate);
-  oled.printf("H=%lum P=%lum B=%luml\n",                 // объёмы: осн.головы / паст / тело
+  tft.printf("H=%lum P=%lum B=%luml\n",                 // объёмы: осн.головы / паст / тело
     (unsigned long)selVolumeHeadMl, (unsigned long)selVolumePastMl, (unsigned long)selVolumeBodyMl);
-  if (alarm) oled.printf("!!! %s\n", alarmMsg.c_str());
-  oled.display();
+  if (alarm) tft.printf("!!! %s\n", alarmMsg.c_str());
 }
 
 // ---------- Настройки: сохранение/загрузка (NVS + SD-карта) ----------
@@ -1012,8 +1011,10 @@ void setup() {
   pinMode(PIN_BUZZER, OUTPUT);      digitalWrite(PIN_BUZZER, LOW);
   pinMode(PIN_LEAK_1, INPUT);          // лента Aquatrack: ВНЕШНЯЯ подтяжка 100 кОм к 3,3 В (без внутренней)
 
-  Wire.begin(OLED_SDA, OLED_SCL);
-  oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  Wire.begin(I2C_SDA, I2C_SCL);         // часы DS3231 / EEPROM AT24C32 (дисплей — на SPI)
+  tft.init(240, 320);                  // ST7789 2.0" 240×320, общая шина SPI (SD_SCK/SD_MOSI)
+  tft.setRotation(1);                  // ландшафт: 320×240 — строки телеметрии помещаются
+  tft.fillScreen(ST77XX_BLACK);        // очистка при старте
   rtcOk = rtc.begin();                 // DS3231 (0x68); AT24C32 (0x50) — резерв под журнал
   if (rtcOk && rtc.lostPower()) rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
 
