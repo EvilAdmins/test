@@ -103,7 +103,7 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
 
 <!-- ===== ОТБОР И КЛАПАНЫ ===== -->
 <section id="t-valves" hidden>
- <div class="panel"><h2>Клапаны отбора (нормально закрытые)</h2>
+ <div class="panel"><h2>Клапаны отбора</h2>
   <table>
    <tr><th>Клапан</th><th>Пин</th><th>Состояние</th><th>Доза</th></tr>
    <tr><td>Узел №1 — головы</td><td>GPIO10</td><td id="cl1">—</td><td id="cd1">—</td></tr>
