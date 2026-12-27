@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 400" font-family="DejaVu Sans, Arial, sans-serif">
+  <rect x="0" y="0" width="1160" height="400" fill="#f5f6f7"/>
+
+  <!-- ============ провода (рисуем первыми, блоки и точки сверху) ============ -->
+  <!-- красный: 3V3 → VCC -->
+  <polyline points="195,95 385,95" fill="none" stroke="#e03131" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- чёрный: GND → GND -->
+  <polyline points="195,155 385,155" fill="none" stroke="#1d2129" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- жёлтый: DO → GPIO14 (сигнальная линия) -->
+  <polyline points="385,235 195,235" fill="none" stroke="#f0a800" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- красная ветка подтяжки: от шины 3V3 вниз к резистору -->
+  <polyline points="245,95 245,100" fill="none" stroke="#e03131" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- нижний вывод резистора к узлу: с «прыжком» над линией GND (нет соединения) -->
+  <path d="M 245,148 L 245,148 A 7 7 0 0 1 245,162 L 245,235" fill="none" stroke="#495057" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- синий (провод 1): Гнездо ленты → WAGO №1 -->
+  <polyline points="587,120 615,120 615,145 655,145" fill="none" stroke="#1c7ed6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- синий: WAGO №1 → провод 1 ленты -->
+  <polyline points="745,145 918,153" fill="none" stroke="#1c7ed6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- фиолетовый (провод 2): Гнездо ленты → WAGO №2 -->
+  <polyline points="587,180 615,180 615,285 655,285" fill="none" stroke="#7048e8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- фиолетовый: WAGO №2 → провод 2 ленты -->
+  <polyline points="745,285 918,268" fill="none" stroke="#7048e8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- ============ блок ESP32-S3 ============ -->
+  <rect x="20" y="30" width="175" height="310" rx="14" fill="#22283a" stroke="#12151f" stroke-width="2"/>
+  <rect x="40" y="45" width="110" height="80" rx="8" fill="#9aa3b0"/>
+  <text x="95" y="90" text-anchor="middle" font-size="14" font-weight="bold" fill="#1d2330">ESP32-S3</text>
+  <text x="107" y="160" text-anchor="middle" font-size="14" fill="#ffffff">DevKitC-1</text>
+  <rect x="92" y="318" width="30" height="16" rx="3" fill="#c7ccd1"/>
+  <circle cx="195" cy="95" r="6" fill="#ff922b" stroke="#b35c00" stroke-width="1.5"/>
+  <circle cx="195" cy="155" r="6" fill="#ff922b" stroke="#b35c00" stroke-width="1.5"/>
+  <circle cx="195" cy="235" r="6" fill="#ff922b" stroke="#b35c00" stroke-width="1.5"/>
+  <text x="186" y="99" text-anchor="end" font-size="13" font-weight="bold" fill="#ffffff">3V3</text>
+  <text x="186" y="159" text-anchor="end" font-size="13" font-weight="bold" fill="#ffffff">GND</text>
+  <text x="186" y="239" text-anchor="end" font-size="13" font-weight="bold" fill="#ffffff">GPIO14</text>
+
+  <!-- ============ плата HD-38 ============ -->
+  <rect x="385" y="40" width="190" height="280" rx="12" fill="#2f9e4f" stroke="#237a3c" stroke-width="2"/>
+  <text x="480" y="74" text-anchor="middle" font-size="17" font-weight="bold" fill="#ffffff">HD-38</text>
+  <rect x="435" y="92" width="90" height="55" rx="6" fill="#14213d" stroke="#ffffff" stroke-width="1"/>
+  <text x="480" y="124" text-anchor="middle" font-size="13" font-weight="bold" fill="#ffffff">LM393</text>
+  <circle cx="480" cy="205" r="26" fill="#2196f3" stroke="#1663ac" stroke-width="2"/>
+  <circle cx="480" cy="205" r="13" fill="#ffffff"/>
+  <line x1="480" y1="205" x2="489" y2="196" stroke="#1565c0" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- гнездо ленты (правый край платы) -->
+  <rect x="573" y="114" width="14" height="12" rx="2" fill="#e6b84c" stroke="#9c7a1e" stroke-width="1.5"/>
+  <rect x="573" y="174" width="14" height="12" rx="2" fill="#e6b84c" stroke="#9c7a1e" stroke-width="1.5"/>
+  <text x="640" y="158" text-anchor="end" font-size="11.5" font-weight="bold" fill="#2b2f36">Гнездо ленты</text>
+  <!-- выводы слева -->
+  <circle cx="385" cy="95" r="6" fill="#ff922b" stroke="#b35c00" stroke-width="1.5"/>
+  <circle cx="385" cy="155" r="6" fill="#ff922b" stroke="#b35c00" stroke-width="1.5"/>
+  <circle cx="385" cy="235" r="6" fill="#ff922b" stroke="#b35c00" stroke-width="1.5"/>
+  <circle cx="385" cy="285" r="6" fill="#ff922b" stroke="#b35c00" stroke-width="1.5"/>
+  <text x="397" y="99" font-size="13" font-weight="bold" fill="#ffffff">VCC</text>
+  <text x="397" y="159" font-size="13" font-weight="bold" fill="#ffffff">GND</text>
+  <text x="397" y="239" font-size="13" font-weight="bold" fill="#ffffff">DO</text>
+  <text x="397" y="289" font-size="13" font-weight="bold" fill="#ffffff">AO</text>
+  <g stroke="#ff8787" stroke-width="2" stroke-linecap="round">
+    <line x1="421" y1="281" x2="429" y2="289"/>
+    <line x1="429" y1="281" x2="421" y2="289"/>
+  </g>
+  <text x="435" y="289" font-size="11" fill="#ffd8d8">не подключать</text>
+
+  <!-- ============ резистор подтяжки ============ -->
+  <rect x="238" y="100" width="14" height="48" rx="3" fill="#ecd9b0" stroke="#6d4c41" stroke-width="1.5"/>
+  <line x1="238" y1="112" x2="252" y2="112" stroke="#6d4c41" stroke-width="4"/>
+  <line x1="238" y1="122" x2="252" y2="122" stroke="#6d4c41" stroke-width="4"/>
+  <line x1="238" y1="132" x2="252" y2="132" stroke="#6d4c41" stroke-width="4"/>
+  <text x="258" y="112" font-size="11" font-weight="bold" fill="#2b2f36">Резистор 100 кОм</text>
+  <text x="258" y="126" font-size="11" fill="#5c6470">подтяжка к 3,3 В</text>
+
+  <!-- узел: GPIO14 + DO + резистор -->
+  <circle cx="245" cy="235" r="5.5" fill="#1d2129"/>
+  <circle cx="245" cy="95" r="4" fill="#e03131"/>
+
+  <!-- ============ клеммы WAGO ============ -->
+  <text x="700" y="86" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#2b2f36">WAGO №1</text>
+  <rect x="645" y="95" width="110" height="100" rx="10" fill="#2f9e4f" stroke="#237a3c" stroke-width="2"/>
+  <g>
+    <circle cx="675" cy="145" r="20" fill="#eef1f4" stroke="#b5bcc4" stroke-width="2"/>
+    <circle cx="725" cy="145" r="20" fill="#eef1f4" stroke="#b5bcc4" stroke-width="2"/>
+    <g stroke="#99a1ab" stroke-width="3" stroke-linecap="round">
+      <line x1="663" y1="133" x2="687" y2="157"/><line x1="687" y1="133" x2="663" y2="157"/>
+      <line x1="713" y1="133" x2="737" y2="157"/><line x1="737" y1="133" x2="713" y2="157"/>
+    </g>
+  </g>
+  <text x="700" y="227" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#2b2f36">WAGO №2</text>
+  <rect x="645" y="235" width="110" height="100" rx="10" fill="#2f9e4f" stroke="#237a3c" stroke-width="2"/>
+  <g>
+    <circle cx="675" cy="285" r="20" fill="#eef1f4" stroke="#b5bcc4" stroke-width="2"/>
+    <circle cx="725" cy="285" r="20" fill="#eef1f4" stroke="#b5bcc4" stroke-width="2"/>
+    <g stroke="#99a1ab" stroke-width="3" stroke-linecap="round">
+      <line x1="663" y1="273" x2="687" y2="297"/><line x1="687" y1="273" x2="663" y2="297"/>
+      <line x1="713" y1="273" x2="737" y2="297"/><line x1="737" y1="273" x2="713" y2="297"/>
+    </g>
+  </g>
+
+  <!-- ============ лента KonNaD ============ -->
+  <rect x="900" y="110" width="190" height="200" rx="10" fill="#ffffff" stroke="#c2c8cf" stroke-width="2"/>
+  <rect x="920" y="140" width="150" height="26" rx="4" fill="#f59f00"/>
+  <rect x="920" y="255" width="150" height="26" rx="4" fill="#e8590c"/>
+  <text x="995" y="158" text-anchor="middle" font-size="11" font-weight="bold" fill="#ffffff">провод 1</text>
+  <text x="995" y="273" text-anchor="middle" font-size="11" font-weight="bold" fill="#ffffff">провод 2</text>
+  <text x="995" y="332" text-anchor="middle" font-size="14" font-weight="bold" fill="#2b2f36">Лента KonNaD 3 м</text>
+
+  <!-- ============ пояснения внизу ============ -->
+  <text x="580" y="358" text-anchor="middle" font-size="12.5" fill="#4a5158">Сухо: DO не тянет пин → GPIO14 = HIGH (3,3 В через резистор). Вода: лента замкнулась → DO тянет GPIO14 к GND (LOW).</text>
+  <text x="580" y="378" text-anchor="middle" font-size="12.5" fill="#4a5158">● — узел: резистор от 3,3 В + линия GPIO14 + линия DO. Лента — через WAGO №1/№2 и пигтейл XH2.54-2P в «Гнездо ленты» HD-38.</text>
+</svg>
