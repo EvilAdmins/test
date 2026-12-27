@@ -73,7 +73,7 @@ void IRAM_ATTR flowIsr() { flowPulses++; }
 bool leak1 = false;                       // вода на ленте (подтверждено антидребезгом)
 
 void webLogAdd(const String& s);          // (определение ниже)
-void emergencyStop(const String& why);    // (определение ниже)
+void emergencyStop(const String& why, bool leak = false, bool closeW2 = false); // (определение ниже)
 void rectProcessReset();                  // сброс фаз ректификации (определение ниже)
 
 void readLeak() {
@@ -82,7 +82,7 @@ void readLeak() {
     if (wetSince == 0) wetSince = millis();
     else if (!leak1 && millis() - wetSince >= LEAK_DEBOUNCE_MS) {
       leak1 = true;                       // аварийный флаг — в /api/status и телеметрии
-      emergencyStop("ПРОТЕЧКА: периметр основания (Aquatrack)");
+      emergencyStop("ПРОТЕЧКА: периметр основания (Aquatrack)", true);
     }
   } else {
     wetSince = 0;
@@ -202,6 +202,22 @@ void waterProcess() {
   waterValveApply(power);
 }
 
+// ---------- Клапан подачи воды №2 (НО, GPIO47): перекрытие воды при проливе/«Аварийном стопе» ----------
+// Второй НО-клапан: без питания — ОТКРЫТ (вода идёт); питание подано (HIGH) = ЗАКРЫТ.
+// Управляется ТОЛЬКО аварийной логикой: пролив (Aquatrack, GPIO14) или «Аварийный стоп»
+// подают питание (вода перекрыта); перекрытие держится до команды «Снять аварию»
+// (emg_clear). Ручного/автоматического управления у клапана №2 нет: в нормальной
+// работе клапан обесточен — вода идёт (безопасно при перезагрузке).
+bool w2Power = false;      // питание на катушке клапана №2 (true = клапан ЗАКРЫТ, вода перекрыта)
+bool w2Latched = false;    // вода перекрыта аварийно — держится до «Снять аварию»
+SelPhase preEmgPhase = SEL_OFF;  // фаза отбора до аварии — для возврата после «Снять аварию»
+bool emgRestore = false;   // текущая стабилизация — пост-аварийная (после «Снять аварию»)
+
+void waterValve2Apply(bool power) {
+  w2Power = power;
+  digitalWrite(PIN_WATER_VALVE_2, power ? WATER_VALVE_POWER_STATE : !WATER_VALVE_POWER_STATE);
+}
+
 // ---------- Дозирование отбора ----------
 void selectionDose() {
   // Времязадающее дозирование: внутри периода клапан открыт долю периода,
@@ -305,11 +321,20 @@ void processFinish() {
   rectProcessReset();                   // фазы ректификации — в исходное (разгон) для нового Старта
 }
 
-void emergencyStop(const String& why) {
+void emergencyStop(const String& why, bool leak, bool closeW2) {
   alarm = true;
   alarmMsg = why;
+  preEmgPhase = selPhase;               // запомнить фазу отбора до аварии (для «Снять аварию»)
+  emgRestore = false;
   valvesAllClosed();                    // НЗ-клапаны отбора закрыть
-  waterValveApply(false);               // НО-клапан воды: питание ВЫКЛ = ОТКРЫТ (вода охлаждает)
+  if (!leak) waterValveApply(false);    // НО-клапан воды №1: питание ВЫКЛ = ОТКРЫТ (вода охлаждает).
+                                        // При ПРОЛИВЕ клапан №1 НЕ трогается — термостат продолжает
+                                        // регулировать температуру воды на выходе (wMode не меняется)
+  if (leak || closeW2) {                // пролив или «Аварийный стоп»: перекрыть воду клапаном №2;
+                                        // перекрытие держится до «Снять аварию» (emg_clear)
+    w2Latched = true;
+    waterValve2Apply(true);
+  }
   rm2mPause(true);                      // клемма «В» — снятие мощности РМ-2м
   rm2mRazgon(false);
   digitalWrite(PIN_BUZZER, HIGH);
@@ -357,9 +382,10 @@ void readFlow() {
     last = now;
     // Счётчик литров за процесс (плитка «Расход воды, л»)
     if (running && !alarm) {
-      if (!waterCounting) { waterLitres = 0; waterCounting = true; } // обнулить на Старт/Разгон
-      waterLitres += flowLmin / 60.0f;   // л/мин → л за секунду
-    } else waterCounting = false;
+      if (!waterCounting) waterCounting = true;  // продолжаем с текущего значения:
+      waterLitres += flowLmin / 60.0f;           // обнуление — ТОЛЬКО командами razgon/start
+    } else waterCounting = false;                // (новый процесс); «Снять аварию» счёт
+                                                 // НЕ сбрасывает — итог продолжает считаться
   }
 }
 
@@ -389,7 +415,14 @@ void readPzem() {
 // ---------- Контроль безопасности ----------
 void checkSafety() {
   static bool waterOk = true;
-  waterOk = flowLmin >= WATER_MIN_FLOW_LMIN;
+  // Пока клапан воды №2 держит воду перекрытой (пролив / «Аварийный стоп»), проверка
+  // «Нет воды охлаждения» ОТКЛЮЧЕНА: расхода нет намеренно — иначе через 15 с после
+  // перекрытия была бы ложная вторая тревога.
+  waterOk = w2Latched || flowLmin >= WATER_MIN_FLOW_LMIN;
+  if (alarm) {                          // тревога уже активна: первая причина зафиксирована,
+    waterLostSince = 0;                 // повторные вызовы не спамят журнал (иначе при затяжной
+    return;                             // аварии sdLog писал бы строку на каждый проход loop)
+  }
   if (!waterOk) {
     if (waterLostSince == 0) waterLostSince = millis();
     else if (millis() - waterLostSince > WATER_LOST_TIMEOUT_MS)
@@ -435,8 +468,17 @@ void rect_process() {
       rectStabilizing = false;
       setPowerMode(false);
       rectTsargaRef = tTsarga;
-      webLogAdd("Стабилизация завершена, готов к отбору голов");
-      if (selPhase == SEL_OFF) selectionStart(SEL_HEADS);  // авто-переход к головам
+      webLogAdd("Стабилизация завершена");
+      // Автопереход после стабилизации: обычный ход — отбор голов. Если стабилизация
+      // была пост-аварийной (после «Снять аварию») — возврат в фазу, которая была
+      // до аварии: был отбор голов — отбор голов, был отбор тела — отбор тела.
+      if (selPhase == SEL_OFF) {
+        if (emgRestore && preEmgPhase == SEL_BODY) {
+          webLogAdd("Возврат в фазу до аварии: отбор тела");
+          selectionStart(SEL_BODY);
+        } else selectionStart(SEL_HEADS);
+      }
+      emgRestore = false;
     } else if (!isnan(tTsarga)) rectTsargaRef = tTsarga;
   } else {
     setPowerMode(false);  // рабочий отбор
@@ -468,9 +510,11 @@ void drawLcd() {
   tft.printf("P:%4.1fkPa %4.1fl/min\n", pressureKpa, flowLmin);
   float tW = NAN;
   if (!isnan(tWater1) && !isnan(tWater2)) tW = tWater1 > tWater2 ? tWater1 : tWater2;
-  tft.printf("WaterV:%s %.1fC\n",                       // состояние клапана воды (НО)
+  tft.printf("WaterV:%s %.1fC\n",                       // состояние клапана воды №1 (НО)
     wMode == W_AUTO ? String(wPower ? "AUTO-CL" : "AUTO-OP").c_str()
                     : (wMode == W_MAN_ON ? "MAN-CL" : "MAN-OP"), isnan(tW) ? 0.0f : tW);
+  tft.printf("Water2:%s %s\n",                          // клапан воды №2 (НО): перекрытие при аварии
+    w2Power ? "CLOSED" : "open", w2Latched ? "(emg)" : "");
   tft.printf("%s%s H%d B%d %.0fml/h\n",                 // фаза отбора и клапаны
     selPhase == SEL_HEADS ? "HEADS" : selPhase == SEL_BODY ? "BODY" : "SEL-",
     (selPhase == SEL_BODY && pastOn) ? "+PAST" : "",
@@ -646,17 +690,43 @@ void handleCmd(const String& c) {
   webLogAdd("Команда: " + c);
   if (c == "razgon") { alarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW);
     rectProcessReset();                 // рестарт: с разгона/стабилизации, не с тела
+    preEmgPhase = SEL_OFF; emgRestore = false;  // обычный старт: доаварийную фазу не восстанавливаем
+    w2Latched = false; waterValve2Apply(false); // любой запуск процесса открывает воду (клапан №2 ОТКРЫТ)
     setPowerMode(true); running = true; processStartMs = millis(); energyAtStart = energyKwh;
     waterLitres = 0; }
   else if (c == "pause") { rm2mPause(true); }
   else if (c == "start") { alarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW); running = true;
     rectProcessReset();                 // рестарт: с разгона/стабилизации, не с тела
+    preEmgPhase = SEL_OFF; emgRestore = false;  // обычный старт: доаварийную фазу не восстанавливаем
+    w2Latched = false; waterValve2Apply(false); // любой запуск процесса открывает воду (клапан №2 ОТКРЫТ)
     rm2mPause(false); processStartMs = millis(); energyAtStart = energyKwh; waterLitres = 0;
     webLogAdd("Старт процесса"); }
   else if (c == "stop") { digitalWrite(PIN_BUZZER, LOW); alarm = false; alarmMsg = "";
     leak1 = false;                        // тревога протечки снята оператором (лента должна быть сухой)
-    processFinish(); }                    // итог (время, кВт·ч, литры) в журнал
-  else if (c == "estop") emergencyStop("Аварийный стоп");   // доступен и из облака
+    preEmgPhase = selPhase;               // фаза до «Аварийного стопа» — для «Снять аварию»
+    emgRestore = false;
+    processFinish();                      // итог (время, кВт·ч, литры) в журнал
+    w2Latched = true;                     // «Аварий стоп» перекрывает воду клапаном №2 —
+    waterValve2Apply(true);               // перекрытие держится до «Снять аварию»
+    webLogAdd("Аварий стоп: вода перекрыта клапаном №2 (до «Снять аварию»)"); }
+  else if (c == "estop") emergencyStop("Аварийный стоп", false, true);   // доступен и из облака; клапан воды №2 перекрывает воду
+  else if (c == "emg_clear") {          // «Снять аварию»: снять ВСЕ ограничения, наложенные аварией, и вернуть
+                                        // всё в режим СТАРТ: разгон → стабилизация → возврат в фазу,
+                                        // которая была до аварии (был отбор голов — отбор голов,
+                                        // был отбор тела — отбор тела)
+    alarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW);
+    leak1 = false;                      // если лента ещё мокрая — авария вернётся через 0,5 с (антидребезг)
+    waterLostSince = 0;
+    w2Latched = false;                  // клапан воды №2: питание снято — ОТКРЫТ (вода снова идёт)
+    waterValve2Apply(false);
+    wMode = W_AUTO;                     // клапан воды №1 — обратно под термостат (АВТО)
+    rectProcessReset();                 // процесс с разгона/стабилизации, не с отбора
+    emgRestore = true;                  // после стабилизации — возврат в доаварийную фазу
+    setPowerMode(true); running = true;
+    // Таймер итога (processStartMs/energyAtStart/waterLitres) НЕ сбрасывается —
+    // итог продолжает считаться с исходного старта процесса.
+    webLogAdd("Снять аварию: разгон → стабилизация, затем " +
+              String(preEmgPhase == SEL_BODY ? "возврат в отбор тела" : "отбор голов")); }
   // --- отбор ---
   else if (c == "sel_heads")  selectionStart(SEL_HEADS);   // узел №1 — головы основные
   else if (c == "sel_body")   selectionStart(SEL_BODY);    // узел №2 — тело
@@ -733,7 +803,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
   if (!t.startsWith(base)) return;
   String cmd = t.substring(base.length());
   webLogAdd("Команда из облака: " + cmd);
-  if (cmd == "estop")        emergencyStop("Аварийный стоп (из интернета)");
+  if (cmd == "estop")        emergencyStop("Аварийный стоп (из интернета)", false, true);  // клапан воды №2 перекрывает воду
   else if (cmd == "water_on")  { wMode = W_MAN_ON;  webLogAdd("Вода: ВКЛ (облако)"); }
   else if (cmd == "water_off") { wMode = W_MAN_OFF; webLogAdd("Вода: ВЫКЛ (облако)"); }
   else if (cmd == "water_auto"){ wMode = W_AUTO;    webLogAdd("Вода: АВТО (облако)"); }
@@ -770,6 +840,7 @@ void mqttTelemetry() {                  // компактный статус в 
     ",\"alarmMsg\":\"" + alarmMsg + "\"" +
     ",\"leak1\":" + String(leak1 ? "true" : "false") +
     ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
+    ",\"w2Power\":" + String(w2Power ? "true" : "false") +
     ",\"time\":\"" + rtcNowStr() + "\"}";
   mqtt.publish((mqttTopicBase() + "/telemetry").c_str(), s.c_str());
 }
@@ -920,6 +991,7 @@ void webSetup() {
       // клапан воды (НО) и термостат
       ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
       ",\"wPower\":" + String(wPower ? "true" : "false") +
+      ",\"w2Power\":" + String(w2Power ? "true" : "false") +
       ",\"wTMax\":" + String(wTMax, 1) + ",\"wTMin\":" + String(wTMin, 1) +
       // калибровки (веб-морда: «Счетчик расхода воды», «Счетчик отбора»)
       ",\"ppl\":" + String(flowPulsesPerL, 0) +
@@ -1007,7 +1079,10 @@ void setup() {
   pinMode(PIN_VALVE_HEADS, OUTPUT); pinMode(PIN_VALVE_BODY, OUTPUT);
   valvesAllClosed();                    // НЗ-клапаны отбора: закрыты при старте
   pinMode(PIN_WATER_VALVE, OUTPUT);
-  waterValveApply(false);               // НО-клапан воды: без питания = ОТКРЫТ (вода идёт)
+  waterValveApply(false);               // НО-клапан воды №1: без питания = ОТКРЫТ (вода идёт)
+  pinMode(PIN_WATER_VALVE_2, OUTPUT);
+  waterValve2Apply(false);              // НО-клапан воды №2: без питания = ОТКРЫТ (вода идёт);
+                                        // перекрытие — только аварийной логикой, до «Снять аварию»
   pinMode(PIN_BUZZER, OUTPUT);      digitalWrite(PIN_BUZZER, LOW);
   pinMode(PIN_LEAK_1, INPUT);          // лента Aquatrack: ВНЕШНЯЯ подтяжка 100 кОм к 3,3 В (без внутренней)
 
@@ -1049,7 +1124,8 @@ void loop() {
   if (now - lastPzem >= 1000) { lastPzem = now; readPzem(); }
   readPressure();
   checkSafety();
-  readLeak();        // лента Aquatrack: вода на периметре -> emergencyStop (клапаны закрыть, воду открыть, РМ-2м пауза)
+  readLeak();        // лента Aquatrack: вода на периметре -> emergencyStop (НЗ-клапаны закрыть,
+                     // РМ-2м пауза, клапан воды №2 перекрывает воду; клапан воды №1 не трогается)
   waterProcess();    // клапан воды: термостат АВТО / ручные ВКЛ-закрыт / ВЫКЛ-открыт
   selectionDose();   // дозирование отбора: головы/пастеризация/тело + цели объёма
   if (!alarm && running) {

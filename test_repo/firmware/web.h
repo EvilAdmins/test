@@ -86,6 +86,7 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
    <button class="cmd" id="qPause">Пауза отбора</button>
    <button class="cmd go" id="qStart">Старт</button>
    <button class="cmd stop cloud-allow" id="qStop" title="Аварийный стоп — доступен и из облака">Стоп</button>
+   <button class="cmd go" id="qClear" title="Снимает все ограничения, наложенные аварией (открывает клапан воды №2, снимает РМ-2м с паузы), и запускает процесс заново: разгон → стабилизация → возврат в фазу, которая была до аварии (головы/тело). Итог продолжает считаться.">Снять аварию</button>
   </div>
   <div class="row" style="margin-top:8px"><span>Режим отбора: <b id="selPh">—</b></span>
    <span>Разгон: <b id="stRaz">—</b></span><span>Пауза: <b id="stPau">—</b></span></div>
@@ -135,12 +136,17 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
    <span id="waterHint" style="font-size:.8rem;opacity:.7"></span>
   </div>
   <div class="row" style="margin-top:8px">
+   <span>Клапан воды №2 (пролив, НО) — GPIO47:</span>
+   <b id="w2State">—</b>
+   <button class="cmd go" id="qClear2" title="Снимает все ограничения, наложенные аварией (открывает клапан воды №2, снимает РМ-2м с паузы), и запускает процесс заново: разгон → стабилизация → возврат в фазу, которая была до аварии (головы/тело)">Снять аварию</button>
+  </div>
+  <div class="row" style="margin-top:8px">
    <label>Макс, °C <input id="wTMax" type="number" step="0.1" style="width:70px"></label>
    <label>Мин, °C <input id="wTMin" type="number" step="0.1" style="width:70px"></label>
    <button class="cmd" id="wTCtlSave">Сохранить</button>
    <span style="font-size:.85rem;opacity:.7">Текущая: <b id="wCtlT">—</b> °C (макс. из вых.1 и вых.2), клапан: <b id="wCtlState">—</b></span>
   </div>
-  <p class="note">НО-клапан: питание ВКЛ = закрыт, ВЫКЛ = открыт. АВТО: при T ≥ Макс питание выключается — клапан открывается (вода охлаждает); при T ≤ Мин — включается, закрывается. Между порогами — гистерезис. При аварии питание снимается — клапан открыт.</p>
+  <p class="note">НО-клапаны: питание ВКЛ = закрыт, ВЫКЛ = открыт. Клапан №1, режим АВТО: при T ≥ Макс питание выключается — клапан открывается (вода охлаждает); при T ≤ Мин — включается, закрывается. Между порогами — гистерезис. При аварии (кроме пролива) питание снимается — клапан открыт. Клапан №2 перекрывает подачу воды при срабатывании датчика пролива (GPIO14) и по «Аварийному стопу»; перекрытие держится до «Снять аварию» (процесс перезапускается: разгон → стабилизация → возврат в доаварийную фазу отбора).</p>
  </div>
 </section>
 
@@ -305,6 +311,9 @@ if($("calRtdSave"))$("calRtdSave").onclick=()=>{
 function cmd(c){fetch("/api/cmd",{method:"POST",body:new URLSearchParams("c="+c)});}
 $("qRaz").onclick=()=>cmd("razgon");$("qPause").onclick=()=>cmd("pause");
 $("qStart").onclick=()=>cmd("start");$("qStop").onclick=()=>{if(!mqDevSend("estop"))cmd("stop");};
+// «Снять аварию»: только локально (из облака команда запрещена — блокируется CSS-классом без cloud-allow)
+const emgClear=()=>cmd("emg_clear");
+$("qClear").onclick=emgClear;$("qClear2").onclick=emgClear;
 document.querySelectorAll("#waterSeg button").forEach(b=>b.onclick=()=>{if(!mqDevSend("water_"+b.dataset.w))cmd("water_"+b.dataset.w);});
 document.querySelectorAll("#pasSeg button").forEach(b=>b.onclick=()=>{
  fetch("/api/set",{method:"POST",body:new URLSearchParams("past="+(b.dataset.p=="1"?1:0))});});
@@ -448,6 +457,9 @@ function render(){
  $("wCtlT").textContent=f1(Math.max(ST.water1||0,ST.water2||0));
  $("wCtlState").textContent=ST.wPower?"ВКЛ — клапан ЗАКРЫТ":"ВЫКЛ — клапан ОТКРЫТ";
  $("wCtlState").style.color=ST.wPower?"var(--warn)":"var(--ok)";
+ // клапан воды №2 (НО, GPIO47): перекрытие при проливе/«Аварийном стопе» до «Снять аварию»
+ $("w2State").textContent=ST.w2Power?"ЗАКРЫТ — вода перекрыта":"ОТКРЫТ";
+ $("w2State").style.color=ST.w2Power?"var(--warn)":"var(--ok)";
  // настройки — заполняются один раз (дальше их правит оператор).
  // Пароли не предзаполняются: устройство их не отдаёт (пустое поле = оставить прежний)
  if(!filled&&ST.apSsid!==undefined){

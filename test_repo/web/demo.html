@@ -134,6 +134,7 @@ canvas{width:100%;height:150px;display:block}
    <button class="cmd" id="qHeads">Головы</button>
    <button class="cmd" id="qBody">Тело</button>
    <button class="cmd stop" id="qStop">Аварийный стоп</button>
+   <button class="cmd" id="qClear" title="Снимает все ограничения, наложенные аварией (открывает клапан воды №2, снимает РМ-2м с паузы), и запускает процесс заново: разгон → стабилизация → возврат в фазу, которая была до аварии (головы/тело)">Снять аварию</button>
   </div>
  </div>
  <div class="panel"><h2>Отбор (мл/ч)</h2>
@@ -177,6 +178,8 @@ canvas{width:100%;height:150px;display:block}
    <tr><td>Узел №2 — тело</td><td>GPIO11</td><td id="cl2">закрыт</td><td id="cd2">0%</td>
     <td><button class="cmd" id="m2">Вкл вручную</button></td></tr>
    <tr><td>Вода охлаждения</td><td>GPIO16</td><td>открыт</td><td>—</td><td><button class="cmd">Закрыть</button></td></tr>
+   <tr><td>Вода №2 (перекрытие при проливе, НО)</td><td>GPIO47</td><td id="clW2">открыт</td><td>—</td>
+    <td><button class="cmd" id="mW2" title="Снимает все ограничения, наложенные аварией (открывает клапан воды №2, снимает РМ-2м с паузы), и запускает процесс заново: разгон → стабилизация → возврат в доаварийную фазу отбора">Снять аварию</button></td></tr>
   </table>
  </div>
  <div class="panel"><h2>Настройки дозирования</h2>
@@ -236,7 +239,8 @@ canvas{width:100%;height:150px;display:block}
 // ---------- Демо-данные (имитация опроса датчиков) ----------
 const S={cube:23.5,tsarga:22.8,tca:21.5,steam:22.0,w1:19.5,w2:19.8,flow:2.4,press:0,
  pow:0,en:12.6,phase:-1,raz:false,pause:false,sel:"OFF",v1:false,v2:false,
- hRate:250,bRate:2500,volH:0,volB:0,duty1:0,duty2:0,nSet:88,nTol:1.5,manual1:false,manual2:false};
+ hRate:250,bRate:2500,volH:0,volB:0,duty1:0,duty2:0,nSet:88,nTol:1.5,manual1:false,manual2:false,
+ w2Power:false,w2Latched:false,prePhase:0,emgRun:false}; // клапан воды №2 (GPIO47) и доаварийная фаза
 const hist={t:[[],[],[],[]],p:[],r:[],n:[],max:150};
 const $=id=>document.getElementById(id);
 const f1=x=>x.toFixed(1);
@@ -278,13 +282,15 @@ setInterval(()=>{
  S.steam+=on?((S.nSet-S.steam)*0.02+(Math.random()-.5)*0.1):-0.02;
  S.w1=19.5+S.pow/3500*8+(Math.random()-.5)*0.1;
  S.w2=19.8+(S.tca-20)/4+(Math.random()-.5)*0.1;
- S.flow=2.4+Math.sin(Date.now()/9000)*0.15+(Math.random()-.5)*0.05;
+ S.flow=S.w2Latched?0.02:2.4+Math.sin(Date.now()/9000)*0.15+(Math.random()-.5)*0.05;
  S.pow=on?(rectPhase==0?3300:2200)+(Math.random()-.5)*60:0;
  S.press=on?S.pow/3500*12+(Math.random()-.5)*0.4:0;
  S.en+=S.pow/3600e3;
  // фазы ректификации
  if(on&&rectPhase==0){stabT++;if(S.tsarga>87.2){rectPhase=1;stabT=0;logAdd("Стабилизация начата");}}
- else if(on&&rectPhase==1){stabT++;if(stabT>15){rectPhase=2;logAdd("Стабилизация завершена → головы");}}
+ else if(on&&rectPhase==1){stabT++;if(stabT>15){S.emgRun=false;
+  if(S.prePhase==3){rectPhase=3;logAdd("Стабилизация завершена → возврат в фазу до аварии: отбор тела");}
+  else{rectPhase=2;logAdd("Стабилизация завершена → головы");}}}
  else if(on&&rectPhase==2){S.volH+=S.hRate/3600;if(S.volH>60){rectPhase=3;logAdd("Головы → тело");}}
  S.sel=on?(rectPhase==2?"HEADS":rectPhase==3?"BODY":"OFF"):"OFF";
  const duty=r=>Math.min(1,r/6000);
@@ -330,6 +336,9 @@ function render(){
  $("nValve").textContent=S.v2?"ОТКРЫТ":"закрыт";
  // клапаны
  $("cl1").textContent=S.v1?"ОТКРЫТ":"закрыт";$("cl2").textContent=S.v2?"ОТКРЫТ":"закрыт";
+ // клапан воды №2 (НО, GPIO47): перекрытие при проливе/«Аварийном стопе» до «Снять аварию»
+ $("clW2").textContent=S.w2Power?"ЗАКРЫТ (вода перекрыта)":"ОТКРЫТ (вода идёт)";
+ $("clW2").style.color=S.w2Power?"var(--warn)":"var(--ok)";
  $("cd1").textContent=Math.round(S.duty1*100)+"%";$("cd2").textContent=Math.round(S.duty2*100)+"%";
  $("m1").className="cmd"+(S.manual1?" on":"");$("m2").className="cmd"+(S.manual2?" on":"");
  // калибровка — живые значения
@@ -351,7 +360,21 @@ $("qRaz").onclick=()=>{run=true;rectPhase=0;cmdLog("Разгон");};
 $("qPause").onclick=()=>cmdLog("Пауза отбора");
 $("qHeads").onclick=()=>{rectPhase=2;run=true;cmdLog("Головы (узел №1)");};
 $("qBody").onclick=()=>{rectPhase=3;run=true;cmdLog("Тело (узел №2)");};
-$("qStop").onclick=()=>{run=false;S.v1=S.v2=false;S.manual1=S.manual2=false;cmdLog("АВАРИЙНЫЙ СТОП");};
+$("qStop").onclick=()=>{run=false;S.v1=S.v2=false;S.manual1=S.manual2=false;
+ S.prePhase=rectPhase;            // фаза до аварии — «Снять аварию» вернёт в неё после стабилизации
+ S.w2Latched=true;S.w2Power=true; // клапан воды №2 (GPIO47): перекрытие воды до «Снять аварию»
+ logAdd("Клапан воды №2 (GPIO47): ЗАКРЫТ — вода перекрыта до «Снять аварию»");
+ cmdLog("АВАРИЙНЫЙ СТОП");};
+// «Снять аварию»: снимает ВСЕ ограничения, наложенные аварией (открывает клапан воды №2,
+// снимает РМ-2м с паузы), и запускает процесс заново: разгон → стабилизация → возврат в
+// фазу, которая была до аварии (был отбор голов — отбор голов, был отбор тела — отбор тела)
+function emgClearLocal(){
+ S.w2Latched=false;S.w2Power=false;
+ logAdd("Клапан воды №2 (GPIO47): ОТКРЫТ — вода снова идёт");
+ run=true;rectPhase=0;stabT=0;S.emgRun=true; // СТАРТ → разгон → стабилизация
+ logAdd("Снять аварию: разгон → стабилизация, затем "+(S.prePhase==3?"возврат в отбор тела":"отбор голов"));
+ cmdLog("СНЯТЬ АВАРИЮ");}
+$("qClear").onclick=emgClearLocal;$("mW2").onclick=emgClearLocal;
 $("nApply").onclick=()=>{S.nSet=+$("nSet").value;S.nTol=+$("nTol").value;cmdLog("Уставка НБК: "+S.nSet+"°C");};
 $("nRateSet").onclick=()=>{S.bRate=+$("nRate").value;cmdLog("Скорость тела: "+S.bRate);};
 $("m1").onclick=()=>{S.manual1=!S.manual1;cmdLog("Клапан №1 вручную: "+(S.manual1?"ВКЛ":"ВЫКЛ"));};
