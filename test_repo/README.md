@@ -36,7 +36,7 @@
 2. **Пастеризация (внутри ректификации)** — отбор голов узлом №1 параллельно с телом
    при включённом «Отборе голов в пастеризации» (ВКЛ/ВЫКЛ в веб-морде), отдельный счётчик объёма.
 
-Режим НБК удалён (функция убрана из веб-морды; «Царга 2 (низ)» остаётся контрольной точкой).
+Режим — только Ректификация (включая пастеризацию как вложенный отбор).
 
 ## Оборудование
 | Модуль | Назначение |
@@ -126,7 +126,7 @@
 - журнал событий (команды, тревоги, IP, итоги процесса) — буфер на 40 записей;
 - автообновление каждые 2 с. API: `GET /api/status`, команды `POST /api/cmd?c=<cmd>`
   (razgon, pause, start, stop, sel_heads, sel_body, sel_stop, sel_reset,
-  past_on, past_off, water_auto, water_on, water_off, mode_rect, mode_nbk),
+  past_on, past_off, water_auto, water_on, water_off, mode_rect),
   настройки `POST /api/set?period=&heads=&hpRate=&body=&hTarget=&bTarget=&past=&
   wTMax=&wTMin=&ppl=&wMax=&hMax=&bMax=`, смещения DS18B20 `POST /api/set_ds?o0=..&o5=..`,
   смещения PT1000 `POST /api/set_rtd?o0=..&o1=..`.

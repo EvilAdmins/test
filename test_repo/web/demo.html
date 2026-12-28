@@ -44,7 +44,7 @@ canvas{width:100%;height:150px;display:block}
 @media(max-width:480px){.card .v{font-size:1.1rem} h1{font-size:1rem}}
 </style></head><body>
 <header>
- <h1>⚗️ Автоматика — ректификация / НБК</h1>
+ <h1>⚗️ Автоматика — ректификация</h1>
  <div style="display:flex;gap:6px;flex-wrap:wrap">
   <span class="badge ok" id="conn">● демо-данные</span>
   <span class="badge" id="hMode">Ректификация</span>
@@ -54,7 +54,6 @@ canvas{width:100%;height:150px;display:block}
 <nav id="tabs">
  <button data-t="ov" class="act">Обзор</button>
  <button data-t="rect">Ректификация</button>
- <button data-t="nbk">НБК</button>
  <button data-t="valves">Отбор и клапаны</button>
  <button data-t="cal">Калибровка</button>
  <button data-t="log">Журнал</button>
@@ -147,26 +146,6 @@ canvas{width:100%;height:150px;display:block}
  <div class="panel"><h2>Т царги, °C</h2><canvas id="chRect"></canvas></div>
 </section>
 
-<!-- ===== НБК ===== -->
-<section id="t-nbk" hidden>
- <div class="panel"><h2>Уставка Т пара</h2>
-  <div class="row">
-   <label>Уставка, °C <input id="nSet" type="number" value="88" step="0.5" style="width:80px"></label>
-   <label>Допуск, °C <input id="nTol" type="number" value="1.5" step="0.1" style="width:70px"></label>
-   <button class="cmd" id="nApply">Применить</button>
-  </div>
-  <div class="gauge" style="margin-top:10px">
-   <div class="gbar"><div>Т пара: <b id="nSteam">—</b> °C</div>
-    <div class="bar"><div class="fill" id="nBar" style="width:0%"></div></div></div>
-  </div>
- </div>
- <div class="panel"><h2>Отбор тела (узел №2, непрерывный)</h2>
-  <div class="row"><label>Скорость тела, мл/ч <input id="nRate" type="number" value="2500" style="width:90px"></label>
-  <button class="cmd" id="nRateSet">Сохранить</button>
-  <span style="font-size:.85rem;opacity:.7">Клапан: <b id="nValve">закрыт</b></span></div>
- </div>
- <div class="panel"><h2>Т пара, °C</h2><canvas id="chNbk"></canvas></div>
-</section>
 
 <!-- ===== КЛАПАНЫ ===== -->
 <section id="t-valves" hidden>
@@ -269,7 +248,6 @@ function drawCharts(){
  chart($("chTemp"),[hist.t[0],hist.t[1],hist.t[2],hist.t[3]],0,110,["#ef5350","#4fc3f7","#66bb6a","#ffb74d"]);
  chart($("chPow"),[hist.p],0,3500,["#4fc3f7"]);
  chart($("chRect"),[hist.r],70,90,["#4fc3f7"]);
- chart($("chNbk"),[hist.n],70,100,["#ffb74d"]);
 }
 
 // ---------- Симуляция ----------
@@ -328,12 +306,6 @@ function render(){
  $("rhRate").textContent=S.hRate;$("rbRate").textContent=S.bRate;
  $("rhValve").textContent=S.v1?"ОТКРЫТ":"закрыт";$("rbValve").textContent=S.v2?"ОТКРЫТ":"закрыт";
  $("rhVol").textContent=Math.round(S.volH)+" мл";$("rbVol").textContent=Math.round(S.volB)+" мл";
- // НБК
- $("nSteam").textContent=f1(S.steam);
- const err=S.steam-S.nSet;
- $("nBar").style.width=Math.max(0,Math.min(100,(S.steam-70)/30*100))+"%";
- $("nBar").className="fill"+(Math.abs(err)>S.nTol?" w":"");
- $("nValve").textContent=S.v2?"ОТКРЫТ":"закрыт";
  // клапаны
  $("cl1").textContent=S.v1?"ОТКРЫТ":"закрыт";$("cl2").textContent=S.v2?"ОТКРЫТ":"закрыт";
  // клапан воды №2 (НО, GPIO47): перекрытие при проливе/«Аварийном стопе» до «Снять аварию»
@@ -375,8 +347,6 @@ function emgClearLocal(){
  logAdd("Снять аварию: разгон → стабилизация, затем "+(S.prePhase==3?"возврат в отбор тела":"отбор голов"));
  cmdLog("СНЯТЬ АВАРИЮ");}
 $("qClear").onclick=emgClearLocal;$("mW2").onclick=emgClearLocal;
-$("nApply").onclick=()=>{S.nSet=+$("nSet").value;S.nTol=+$("nTol").value;cmdLog("Уставка НБК: "+S.nSet+"°C");};
-$("nRateSet").onclick=()=>{S.bRate=+$("nRate").value;cmdLog("Скорость тела: "+S.bRate);};
 $("m1").onclick=()=>{S.manual1=!S.manual1;cmdLog("Клапан №1 вручную: "+(S.manual1?"ВКЛ":"ВЫКЛ"));};
 $("m2").onclick=()=>{S.manual2=!S.manual2;cmdLog("Клапан №2 вручную: "+(S.manual2?"ВКЛ":"ВЫКЛ"));};
 $("dSave").onclick=()=>{S.hRate=+$("dH").value;S.bRate=+$("dB").value;cmdLog("Дозирование сохранено");};
@@ -394,7 +364,7 @@ $("alSave").onclick=()=>{localStorage.setItem("alarms",JSON.stringify({c:$("alC"
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
  document.querySelectorAll("#tabs button").forEach(x=>x.classList.remove("act"));
  b.classList.add("act");
- ["ov","rect","nbk","valves","cal","log"].forEach(t=>$("t-"+t).hidden=t!==b.dataset.t);
+ ["ov","rect","valves","cal","log"].forEach(t=>$("t-"+t).hidden=t!==b.dataset.t);
  drawCharts();});
 render();
 </script></body></html>

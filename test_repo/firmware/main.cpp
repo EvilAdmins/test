@@ -53,7 +53,7 @@ uint32_t lastMqttTry = 0, lastTelemetry = 0;
 Preferences nvs;   // хранение настроек веб-морды (как localStorage в браузере)
 
 // ---------- Состояние ----------
-// Режим один — Ректификация (режим НБК удалён по веб-морде).
+// Режим один — Ректификация.
 
 float tCube = NAN, tTsarga = NAN, tSteam = NAN, tTca = NAN, tWater1 = NAN, tWater2 = NAN;
 float dsOffset[DS_COUNT] = {};             // смещения DS18B20 (калибровка, веб-морда)
