@@ -424,7 +424,7 @@ function render(){
  $("vPow").textContent=ST.pzem===false?"нет связи":Math.round(ST.power||0);
  $("vEn").textContent=(ST.energy||0).toFixed(2);$("vWL").textContent=f1(ST.volW);
  $("vFlow").textContent=f1(ST.flow);
- // протечка (лента Aquatrack, периметр основания, GPIO14)
+ // протечка (лента KonNaD, периметр основания, GPIO14)
  $("vLeak").textContent=ST.leak1===undefined?"—":(ST.leak1?"ВОДА!":"сухо");
  $("cLeak").className="card"+(ST.leak1?" warn":"");
  $("stRaz").textContent=ST.razgon?"ВКЛ":"выкл";$("stPau").textContent=ST.pause?"ВКЛ":"выкл";
