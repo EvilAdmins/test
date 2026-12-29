@@ -9,10 +9,14 @@
 - PlatformIO Core 6.2.0 установлен (pip); платформа espressif32, тулчейн esp32s3, библиотеки lib_deps устанавливаются — среда сборки работает.
 - Сборки в копиях /tmp (исходники репо не менялись): HEAD 7d71196 (с П-1) — FAILED и f32e769 (до П-1) — FAILED с теми же ошибками: глобальная `bool alarm` (main.cpp:94) конфликтует с функцией alarm() из unistd.h (через заголовки lwIP/WiFi), 5 ошибок. Коллизия до-существующая — правка П-1 (Сессия 50) её не вносила.
 - Расхождения ini (Q-007): firmware/platformio.ini — нет RTClib (нужен main.cpp), имя mandulaj/PZEM-004T-v30@^1.2.3 в registry не резолвится; test_repo/platformio.ini — RTClib есть, PZEM через GitHub-zip, но нет src_dir и дубли PZEM/PubSubClient. В репо НЕ правились (нужен «делай»).
-- Проверка фикса: HEAD + переименование alarm→emgAlarm (13 мест в main.cpp; JSON-ключ «alarm» и web.h не тронуты) + ini-фиксы в копии — SUCCESS, 0 ошибок, образ esp32s3 собран. Переименование в репо не внесено до «делай».
+- Проверка фикса: HEAD + переименование alarm→emgAlarm (13 мест в main.cpp; JSON-ключ «alarm» и web.h не тронуты) + ini-фиксы в копии — SUCCESS, 0 ошибок, образ esp32s3 собран.
 - Журнал: Q-002 → CLOSED (Б), Q-006 → CLOSED (Б выполнен), Q-007 создан (OPEN), T-004 → DONE (снята), T-006 обновлён (зависимость Q-007, владелец agent-avtomatika-3); запись Сессии 51 + handoff.
+- По «делай» заказчика (часть 2, 06:51 UTC): переименование согласовано («1 вопрос согласен»), для ini — вариант А («вариант А»). Внесено: firmware/main.cpp — alarm→emgAlarm (13 мест, JSON-ключ и web.h не тронуты); firmware/platformio.ini — канонический (вариант А): секция [platformio] с src_dir=. (src_dir действует только в [platformio] — в [env] сборщик его игнорирует, найдено и исправлено), + RTClib (нужен main.cpp), PZEM-004T-v30 через GitHub-zip (имя в registry не резолвится); корневой test_repo/platformio.ini удалён. Компиляция (п. 7.9): `pio run -e esp32s3` из test_repo/firmware — SUCCESS, 0 ошибок, образ прошивки собран, артефакты .pio удалены до коммита. Правка П-1 (Сессия 50) впервые скомпилирована. Q-007 → CLOSED, T-006 обновлён.
 **Изменённые файлы**
-- test_repo/docs/журнал-работы-агентов.md — статусы Q/T, Q-007, запись Сессии 51; upload/ и download/ — синхронизированы дословно.
+- test_repo/firmware/main.cpp — переименование переменной alarm → emgAlarm (коллизия с alarm() из unistd.h, Q-007).
+- test_repo/firmware/platformio.ini — канонический ini: [platformio] src_dir=., + RTClib, PZEM через GitHub-zip.
+- test_repo/platformio.ini — удалён (решение Q-007, вариант А).
+- test_repo/docs/журнал-работы-агентов.md — статусы Q/T, Q-007 (создан → CLOSED), запись Сессии 51; upload/ и download/ — синхронизированы дословно.
 - test_repo/docs/диалог.md — реплики Сессии 51.
 - test_repo/docs/CHANGELOG.md — настоящая запись.
 
