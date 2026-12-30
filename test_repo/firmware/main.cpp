@@ -66,6 +66,26 @@ Preferences nvs;   // хранение настроек веб-морды (ка�
 float tCube = NAN, tTsarga = NAN, tSteam = NAN, tTca = NAN, tWater1 = NAN, tWater2 = NAN;
 float dsOffset[DS_COUNT] = {};             // смещения DS18B20 (калибровка, веб-морда)
 float rtdOffset[2] = {0, 0};               // смещения PT1000: [0] царга верх, [1] царга низ
+
+// ---------- T-007: привязка датчиков к ролям (морда «Калибровка» → «Привязка датчиков») ----------
+// DS18B20: «роль → 64-битный серийник» (NVS «dsBind», 4×8 байт). 8 нулевых байтов =
+// роль НЕ привязана — тогда её температура берётся по порядку шины (IDX_*, прежнее
+// поведение до калибровки). Один адрес — одна роль (морда снимает дубли автоматически).
+// PT1000: «роль → канал MAX31865» (NVS «rtdBind», 2 байта: 0 = GPIO12, 1 = GPIO13).
+// По умолчанию верх = GPIO12, низ = GPIO13 (прежнее поведение); привязка всегда задана.
+uint8_t dsBind[DS_COUNT][8] = {};          // адрес роли DS18B20 (нули = не привязана)
+bool    dsBindHas[DS_COUNT] = {};          // роль привязана? (после settingsLoad)
+uint8_t dsScanAddr[8][8] = {};             // скан шины: адреса найденных датчиков
+float   dsScanTemp[8] = {};                // скан шины: показания тех же датчиков
+uint8_t dsScanCnt = 0;                     // сколько нашлось (максимум 8)
+uint8_t dsFailCnt[DS_COUNT] = {};          // подряд неудачных чтений ПРИВЯЗАННОЙ роли
+uint8_t dsRoleSt[DS_COUNT] = {};           // статус роли для морд: 0 не привязана / 1 ок / 2 потерян
+uint8_t rtdBind[2] = {0, 1};               // [0] «Царга 1 (верх)» → канал, [1] «Царга 2 (низ)» → канал
+float   rtdRaw[2] = {NAN, NAN};            // сырые показания каналов: [0] GPIO12, [1] GPIO13
+uint8_t rtdFailCnt[2] = {};                // подряд ошибок канала MAX31865 (0=GPIO12, 1=GPIO13)
+uint8_t rtdSt[2] = {1, 1};                 // статус роли PT1000: 1 ок / 2 потерян
+static const char* DS_ROLE_NAME[DS_COUNT]  = {"ТСА", "Куб", "Вода вых.1", "Вода вых.2"};
+static const char* RTD_ROLE_NAME[2]        = {"Царга 1 (верх)", "Царга 2 (низ)"};
 float pressureKpa = 0;
 float flowLmin = 0;
 float powerW = 0, energyKwh = 0;
@@ -362,31 +382,100 @@ void emergencyStop(const String& why, bool leak, bool closeW2) {
 }
 
 // ---------- Датчики ----------
+// T-007: хелперы привязки ролей. Скан шины (адреса + показания) выполняется в
+// readDs() после общего requestTemperatures(); чтение ролей — по серийнику.
+int dsScanFindAddr(const uint8_t* a) {
+  for (uint8_t i = 0; i < dsScanCnt; i++)
+    if (memcmp(dsScanAddr[i], a, 8) == 0) return i;
+  return -1;
+}
+
+String dsAddrHex(const uint8_t* a) {
+  char buf[17];
+  for (int i = 0; i < 8; i++) sprintf(buf + i * 2, "%02X", a[i]);
+  buf[16] = 0;
+  return String(buf);
+}
+
+// Температура роли DS18B20: по привязанному серийнику или (не привязана) по
+// порядку шины. Обновляет dsFailCnt[role] (подряд неудачных чтений — для
+// аварийного стопа) и dsRoleSt[role] (0 не привязана / 1 ок / 2 потерян).
+float dsRoleTemp(uint8_t role) {
+  if (!dsBindHas[role]) { dsRoleSt[role] = 0; return ds.getTempCByIndex(role); }
+  int k = dsScanFindAddr(dsBind[role]);
+  if (k >= 0 && dsScanTemp[k] > -100.0f) {     // −127 = DEVICE_DISCONNECTED (отвал)
+    dsFailCnt[role] = 0;
+    dsRoleSt[role] = 1;
+    return dsScanTemp[k];
+  }
+  if (dsFailCnt[role] < 255) dsFailCnt[role]++;
+  dsRoleSt[role] = 2;
+  return -127.0f;                              // как при обычном отвале датчика
+}
+
 void readDs() {
   ds.requestTemperatures();
-  // Показания с калибровочными смещениями (веб-морда: «Смещения DS18B20, °C»).
-  // На шине 4 датчика: ТСА, куб, вода вых.1, вода вых.2 (порядок = IDX_*).
-  tCube   = ds.getTempCByIndex(IDX_CUBE)        + dsOffset[IDX_CUBE];
-  tTca    = ds.getTempCByIndex(IDX_TCA)         + dsOffset[IDX_TCA];
-  tWater1 = ds.getTempCByIndex(IDX_WATER_OUT1)  + dsOffset[IDX_WATER_OUT1];
-  tWater2 = ds.getTempCByIndex(IDX_WATER_OUT2)  + dsOffset[IDX_WATER_OUT2];
+  // T-007: скан шины — адреса и показания всех найденных датчиков (чтение из
+  // скратчпадов, нового конверта не запускаем). Роль привязана (NVS, морда
+  // «Калибровка» → «Привязка датчиков») → температура по адресу привязки;
+  // НЕ привязана → прежний путь: по порядку шины (IDX_*). Точки: ТСА, куб,
+  // вода вых.1, вода вых.2; «Царга 1 (верх)»/«Царга 2 (низ)» — только PT1000.
+  dsScanCnt = 0;
+  uint8_t devCnt = ds.getDeviceCount();
+  if (devCnt > 8) devCnt = 8;
+  for (uint8_t i = 0; i < devCnt; i++) {
+    uint8_t a[8];
+    if (!ds.getAddress(a, i)) continue;
+    memcpy(dsScanAddr[dsScanCnt], a, 8);
+    dsScanTemp[dsScanCnt] = ds.getTempCByIndex(i);
+    dsScanCnt++;
+  }
+  // Показания ролей с калибровочными смещениями (веб-морда: «Смещения DS18B20, °C»).
+  tCube   = dsRoleTemp(IDX_CUBE)        + dsOffset[IDX_CUBE];
+  tTca    = dsRoleTemp(IDX_TCA)         + dsOffset[IDX_TCA];
+  tWater1 = dsRoleTemp(IDX_WATER_OUT1)  + dsOffset[IDX_WATER_OUT1];
+  tWater2 = dsRoleTemp(IDX_WATER_OUT2)  + dsOffset[IDX_WATER_OUT2];
   // Царга 1 (верх) и Царга 2 (низ) — ТОЛЬКО PT1000 через MAX31865;
   // резервных DS18B20 в этих точках больше нет (на шине 4 датчика).
   // Ошибка датчика (обрыв/КЗ) — показания «—» и предупреждение в журнале.
   if (rtdOk) {
     uint8_t f1 = rtdTs1.readFault(), f2 = rtdTs2.readFault();
     rtdTs1.clearFault(); rtdTs2.clearFault();
+    // T-007: счётчики подряд ошибок по КАЖДОМУ каналу (0=GPIO12, 1=GPIO13) —
+    // для аварийного стопа по потере привязанной роли (Царга 1/2).
+    if (f1) { if (rtdFailCnt[0] < 255) rtdFailCnt[0]++; } else rtdFailCnt[0] = 0;
+    if (f2) { if (rtdFailCnt[1] < 255) rtdFailCnt[1]++; } else rtdFailCnt[1] = 0;
     if (f1 || f2) {
       rtdFault = f1 | f2;
       tTsarga = NAN; tSteam = NAN;
+      rtdRaw[0] = NAN; rtdRaw[1] = NAN;
+      rtdSt[0] = (f1 ? 2 : 1);               // привязка ролей PT1000 задана всегда
+      rtdSt[1] = (f2 ? 2 : 1);
       static bool rtdWarned = false;
       if (!rtdWarned) { webLogAdd("MAX31865: ошибка датчика — царга 1/2 недоступны (резерва DS18B20 нет)"); rtdWarned = true; }
     } else {
       rtdFault = 0;
-      tTsarga = rtdTs1.temperature(RTD_R_NOMINAL, RTD_RREF) + rtdOffset[0];
-      tSteam  = rtdTs2.temperature(RTD_R_NOMINAL, RTD_RREF) + rtdOffset[1];
+      rtdRaw[0] = rtdTs1.temperature(RTD_R_NOMINAL, RTD_RREF);   // канал 0 — GPIO12
+      rtdRaw[1] = rtdTs2.temperature(RTD_R_NOMINAL, RTD_RREF);   // канал 1 — GPIO13
+      // Привязка «роль → канал» (NVS, морда «Калибровка»): по умолчанию
+      // верх = GPIO12, низ = GPIO13 (прежнее поведение). Смещения — по ролям.
+      tTsarga = (rtdBind[0] == 1 ? rtdRaw[1] : rtdRaw[0]) + rtdOffset[0];
+      tSteam  = (rtdBind[1] == 0 ? rtdRaw[0] : rtdRaw[1]) + rtdOffset[1];
+      rtdSt[0] = 1; rtdSt[1] = 1;
     }
-  } else { tTsarga = NAN; tSteam = NAN; }
+  } else { tTsarga = NAN; tSteam = NAN; rtdRaw[0] = NAN; rtdRaw[1] = NAN; rtdSt[0] = 2; rtdSt[1] = 2; }
+  // T-007 (решение заказчика Сессии 53): потеря ПРИВЯЗАННОГО датчика при запущенном
+  // процессе — авария. Порог — DS_FAIL_ESTOP подряд неудачных чтений (моргнувший
+  // контакт не даёт ложный стоп). Вода не перекрывается (leak=false, closeW2=false)
+  // — как при потере связи с облаком; снятие — вручную «Снять аварию».
+  if (running && !emgAlarm) {
+    if (dsBindHas[IDX_TCA] && dsFailCnt[IDX_TCA] >= DS_FAIL_ESTOP)
+      emergencyStop("Потеря датчика ТСА (не найден на шине)", false, false);
+    else if (rtdFailCnt[rtdBind[0]] >= DS_FAIL_ESTOP)
+      emergencyStop(String("Потеря PT1000: ") + RTD_ROLE_NAME[0], false, false);
+    else if (rtdFailCnt[rtdBind[1]] >= DS_FAIL_ESTOP)
+      emergencyStop(String("Потеря PT1000: ") + RTD_ROLE_NAME[1], false, false);
+  }
 }
 
 void readFlow() {
@@ -559,6 +648,8 @@ void settingsSave() {
   nvs.putFloat("ppl", flowPulsesPerL);
   nvs.putBytes("dsOff", dsOffset, sizeof(dsOffset));
   nvs.putBytes("rtdOff", rtdOffset, sizeof(rtdOffset));
+  nvs.putBytes("dsBind", dsBind, sizeof(dsBind));      // T-007: привязка «роль → серийник»
+  nvs.putBytes("rtdBind", rtdBind, sizeof(rtdBind));   // T-007: привязка «роль → канал»
   nvs.putString("ssid", wifiSsid);    // домашняя сеть — через веб-морду
   nvs.putString("wpass", wifiPass);
   nvs.putString("apssid", apSsid);    // собственная сеть — через вкладку «Сеть»
@@ -593,6 +684,14 @@ void settingsLoad() {
     nvs.getBytes("dsOff", dsOffset, sizeof(dsOffset));
   if (nvs.getBytesLength("rtdOff") == sizeof(rtdOffset))
     nvs.getBytes("rtdOff", rtdOffset, sizeof(rtdOffset));
+  // T-007: привязки ролей (NVS). Роль DS18B20 считается привязанной, если адрес
+  // задан; каналы PT1000 санитарим к {0,1}.
+  if (nvs.getBytesLength("dsBind") == sizeof(dsBind))
+    nvs.getBytes("dsBind", dsBind, sizeof(dsBind));
+  if (nvs.getBytesLength("rtdBind") == sizeof(rtdBind))
+    nvs.getBytes("rtdBind", rtdBind, sizeof(rtdBind));
+  for (int i = 0; i < DS_COUNT; i++) dsBindHas[i] = (dsBind[i][0] != 0);
+  if (rtdBind[0] > 1 || rtdBind[1] > 1) { rtdBind[0] = 0; rtdBind[1] = 1; }
   wifiSsid = nvs.getString("ssid", "");
   wifiPass = nvs.getString("wpass", "");
   apSsid = nvs.getString("apssid", apSsid);
@@ -882,6 +981,9 @@ void mqttTelemetry() {                  // компактный статус в 
     ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
     ",\"w2Power\":" + String(w2Power ? "true" : "false") +
     ",\"ctl\":\"" + String(ctlCloud ? "cloud" : "local") + "\"" +
+    ",\"dsSt\":[" + String(dsRoleSt[0]) + "," + String(dsRoleSt[1]) + "," +
+    String(dsRoleSt[2]) + "," + String(dsRoleSt[3]) + "]" +
+    ",\"rtdSt\":[" + String(rtdSt[0]) + "," + String(rtdSt[1]) + "]" +
     ",\"time\":\"" + rtcNowStr() + "\"}";
   mqtt.publish((mqttTopicBase() + "/telemetry").c_str(), s.c_str());
 }
@@ -1047,6 +1149,11 @@ void webSetup() {
       ",\"rtd\":" + String(rtdOk ? "true" : "false") +
       ",\"rtdFault\":" + String(rtdFault) +
       ",\"rtdOff\":[" + String(rtdOffset[0],1) + "," + String(rtdOffset[1],1) + "]" +
+      // T-007: статусы ролей датчиков (0 не привязана / 1 ок / 2 потерян) — для бейджей морд
+      ",\"dsSt\":[" + String(dsRoleSt[0]) + "," + String(dsRoleSt[1]) + "," +
+      String(dsRoleSt[2]) + "," + String(dsRoleSt[3]) + "]" +
+      ",\"rtdBind\":[" + String(rtdBind[0]) + "," + String(rtdBind[1]) + "]" +
+      ",\"rtdSt\":[" + String(rtdSt[0]) + "," + String(rtdSt[1]) + "]" +
       ",\"log\":[";
     for (int i = 0; i < 40; i++) {
       const String& line = webLog[(webLogIdx + i) % 40];
@@ -1093,7 +1200,7 @@ void webSetup() {
       String k = "o" + String(i);
       if (r->hasParam(k)) {
         float x = r->getParam(k)->value().toFloat();
-        if (x >= -5 && x <= 5) dsOffset[i] = x;
+        if (x >= -10 && x <= 10) dsOffset[i] = x;   // −10…+10 (решение заказчика Сессии 53)
       }
     }
     settingsSave();
@@ -1105,10 +1212,87 @@ void webSetup() {
       String k = "o" + String(i);
       if (r->hasParam(k)) {
         float x = r->getParam(k)->value().toFloat();
-        if (x >= -5 && x <= 5) rtdOffset[i] = x;
+        if (x >= -10 && x <= 10) rtdOffset[i] = x;  // −10…+10 (решение заказчика Сессии 53)
       }
     }
     settingsSave();
+    r->send(200, "text/plain", "ok");
+  });
+  // ================== T-007: привязка датчиков к ролям ==================
+  // /api/ds (GET) — таблица для морды «Калибровка» → «Привязка датчиков»:
+  // найденные на шине серийники + живые показания, привязки/статусы ролей,
+  // каналы PT1000. Только локальный HTTP (из облака привязка не принимается —
+  // MQTT-whitelist не расширялся, решение заказчика Сессии 53).
+  server.on("/api/ds", HTTP_GET, [](AsyncWebServerRequest* r) {
+    String s = "{\"cnt\":" + String(dsScanCnt) + ",\"found\":[";
+    for (uint8_t i = 0; i < dsScanCnt; i++) {
+      if (i) s += ",";
+      s += "{\"a\":\"" + dsAddrHex(dsScanAddr[i]) + "\",\"t\":" + String(dsScanTemp[i], 1) + "}";
+    }
+    s += "],\"bind\":[";
+    for (uint8_t i = 0; i < DS_COUNT; i++) {
+      if (i) s += ",";
+      s += "{\"a\":\"" + String(dsBindHas[i] ? dsAddrHex(dsBind[i]) : "") +
+           "\",\"st\":" + String(dsRoleSt[i]) + "}";
+    }
+    s += "],\"rtd\":[{\"gpio\":" + String(PIN_RTD_TS1_CS) + ",\"t\":" + String(rtdRaw[0], 1) +
+         "},{\"gpio\":" + String(PIN_RTD_TS2_CS) + ",\"t\":" + String(rtdRaw[1], 1) + "}]" +
+         ",\"rtdBind\":[" + String(rtdBind[0]) + "," + String(rtdBind[1]) + "]" +
+         ",\"running\":" + String(running ? "true" : "false") + "}";
+    r->send(200, "application/json", s);
+  });
+  // /api/ds_bind?role=0..3&addr=28FF…&set=1|0 — привязка/отвязка роли DS18B20.
+  // Только при остановленном процессе (решение заказчика); адрес должен быть
+  // найден на шине; «один адрес — одна роль» — при занятости адрес снимается
+  // с другой роли; привязка записывается в NVS и в журнал куба.
+  server.on("/api/ds_bind", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (running) { r->send(409, "text/plain", "остановите процесс"); return; }
+    if (!r->hasParam("role")) { r->send(400, "text/plain", "нет role"); return; }
+    int role = r->getParam("role")->value().toInt();
+    if (role < 0 || role >= DS_COUNT) { r->send(400, "text/plain", "role 0..3"); return; }
+    bool set = !r->hasParam("set") || r->getParam("set")->value() != "0";
+    if (!set) {                                  // отвязка роли
+      memset(dsBind[role], 0, 8);
+      for (int i = 0; i < DS_COUNT; i++) dsBindHas[i] = (dsBind[i][0] != 0);
+      settingsSave();
+      webLogAdd(String("Привязка снята: ") + DS_ROLE_NAME[role]);
+      r->send(200, "text/plain", "ok");
+      return;
+    }
+    if (!r->hasParam("addr")) { r->send(400, "text/plain", "нет addr"); return; }
+    String hex = r->getParam("addr")->value();
+    hex.toUpperCase(); hex.trim();
+    if (hex.length() != 16) { r->send(400, "text/plain", "адрес: 16 hex-символов"); return; }
+    uint8_t a[8];
+    for (int i = 0; i < 8; i++)
+      a[i] = (uint8_t)strtol(hex.substring(i * 2, i * 2 + 2).c_str(), nullptr, 16);
+    int k = dsScanFindAddr(a);
+    if (k < 0) { r->send(400, "text/plain", "адрес не найден на шине"); return; }
+    for (int i = 0; i < DS_COUNT; i++)           // один адрес — одна роль
+      if (i != role && dsBindHas[i] && memcmp(dsBind[i], a, 8) == 0) memset(dsBind[i], 0, 8);
+    memcpy(dsBind[role], a, 8);
+    for (int i = 0; i < DS_COUNT; i++) dsBindHas[i] = (dsBind[i][0] != 0);
+    dsFailCnt[role] = 0;
+    settingsSave();
+    webLogAdd(String("Привязка: ") + DS_ROLE_NAME[role] + " ← " + hex +
+              " (" + String(dsScanTemp[k], 1) + " °C)");
+    r->send(200, "text/plain", "ok");
+  });
+  // /api/rtd_bind?role=0|1&ch=0|1 — назначение канала MAX31865 роли
+  // (0 = GPIO12 «№1», 1 = GPIO13 «№2»). Роль 0 = «Царга 1 (верх)», 1 = «Царга 2 (низ)».
+  // При занятости канала другой ролью — перестановка (ролей и каналов ровно по 2).
+  server.on("/api/rtd_bind", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (running) { r->send(409, "text/plain", "остановите процесс"); return; }
+    if (!r->hasParam("role") || !r->hasParam("ch")) { r->send(400, "text/plain", "нужны role и ch"); return; }
+    int role = r->getParam("role")->value().toInt();
+    int ch   = r->getParam("ch")->value().toInt();
+    if (role < 0 || role > 1 || ch < 0 || ch > 1) { r->send(400, "text/plain", "role 0..1, ch 0..1"); return; }
+    int other = 1 - role;
+    if (rtdBind[other] == (uint8_t)ch) rtdBind[other] = rtdBind[role];
+    rtdBind[role] = (uint8_t)ch;
+    settingsSave();
+    webLogAdd(String("Привязка PT1000: ") + RTD_ROLE_NAME[role] + " → канал GPIO" +
+              String(ch == 0 ? PIN_RTD_TS1_CS : PIN_RTD_TS2_CS));
     r->send(200, "text/plain", "ok");
   });
   server.begin();

@@ -152,15 +152,23 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
 
 <!-- ===== КАЛИБРОВКА ===== -->
 <section id="t-cal" hidden>
+ <div class="panel"><h2>Привязка датчиков</h2>
+  <p class="note">Грейте датчик рукой или остудите мокрой тряпкой — в таблице видно, какая строка «поехала». Выберите роль в строке датчика: привязка хранится в кубе (NVS) и не зависит от порядка на шине. До привязки роли читаются по порядку шины (как раньше). Привязка — только при остановленном процессе. ТСА и Царга 1/2 участвуют в аварийном стопе: потеря привязанного датчика при процессе — авария.</p>
+  <div id="dsBindTbl"></div>
+  <h2 style="margin-top:14px">Привязка PT1000 (MAX31865)</h2>
+  <p class="note">У PT1000 серийников нет — «адресом» служит гнездо (канал CS GPIO12/13). Грейте нижний датчик: канал с растущей температурой — «Царга 2 (низ)», второй — «Царга 1 (верх)». При перестыковке разъёмов просто перепривяжите роли.</p>
+  <div id="rtdBindTbl"></div>
+  <p class="note" id="dsBindMsg" style="margin-top:6px"></p>
+ </div>
  <div class="panel"><h2>Смещения DS18B20, °C</h2>
   <div class="row" id="calDs"></div>
   <button class="cmd" id="calDsSave" style="margin-top:8px">Сохранить</button>
-  <p class="note">Сравни с эталонным термометром и введи поправку (−5…+5). На шине 4 датчика: ТСА, Куб, Вода вых.1, Вода вых.2. Точки «Царга 1 (верх)» и «Царга 2 (низ)» измеряются только PT1000 (см. ниже).</p>
+  <p class="note">Сравни с эталонным термометром и введи поправку (−10…+10). На шине 4 датчика: ТСА, Куб, Вода вых.1, Вода вых.2. Точки «Царга 1 (верх)» и «Царга 2 (низ)» измеряются только PT1000 (см. ниже).</p>
  </div>
  <div class="panel"><h2>Смещения PT1000 (MAX31865), °C</h2>
   <div class="row" id="calRtd"></div>
   <button class="cmd" id="calRtdSave" style="margin-top:8px">Сохранить</button>
-  <p class="note">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж. стали через MAX31865 (4-wire, опорный резистор 4300 Ом). Это основные и единственные датчики этих точек — резервных DS18B20 на царге нет. Поправка −5…+5, хранится в NVS+SD.</p>
+  <p class="note">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж. стали через MAX31865 (4-wire, опорный резистор 4300 Ом). Это основные и единственные датчики этих точек — резервных DS18B20 на царге нет. Поправка −10…+10, хранится в NVS+SD.</p>
  </div>
  <div class="panel"><h2>Счетчик расхода воды</h2>
   <div class="row"><label>Импульсов на литр (YF-S201) <input id="calFlow" type="number" style="width:80px"></label>
@@ -306,6 +314,61 @@ if($("calRtdSave"))$("calRtdSave").onclick=()=>{
  document.querySelectorAll("#calRtd input").forEach(i=>rtdOff[i.dataset.i]=+i.value||0);
  const q=rtdOff.map((v,i)=>"o"+i+"="+v.toFixed(1)).join("&");
  fetch("/api/set_rtd",{method:"POST",body:new URLSearchParams(q)});};
+
+// --- T-007: привязка датчиков к ролям («Привязка датчиков», /api/ds) ---
+function bindMsg(s){const m=$("dsBindMsg");if(m)m.textContent=s;}
+function drawBind(){
+ if($("t-cal").hidden)return;                     // вкладка не открыта — не дёргаем
+ const tbl=$("dsBindTbl"),rt=$("rtdBindTbl");if(!tbl)return;
+ fetch("/api/ds").then(r=>r.json()).then(B=>{
+  if(!B||!B.found)return;
+  let h="",busy=tbl.querySelector("select")==document.activeElement;
+  const roleOf={};B.bind.forEach((b,i)=>{if(b.a)roleOf[b.a]=i;});
+  B.bind.forEach((b,i)=>{if(b.a&&!B.found.some(f=>f.a===b.a))
+   h+="<div class='row' style='color:var(--warn)'>"+DSN[i]+": привязан "+b.a+" — НЕ НАЙДЕН на шине!</div>";});
+  B.found.forEach(f=>{
+   const r=roleOf[f.a];
+   let sel="<select data-a='"+f.a+"' "+(B.running?"disabled":"")+"><option value=''>— не привязан</option>";
+   DSN.forEach((n,i)=>{sel+="<option value='"+i+"'"+(r===i?" selected":"")+">"+n+"</option>";});
+   sel+="</select>";
+   h+="<div class='row' style='gap:8px'><span style='flex:1 1 150px;font-size:.85rem'>"+f.a+"</span>"+
+      "<span style='width:52px'>"+fmt(f.t)+"</span>"+sel+"</div>";
+  });
+  const un=[];B.bind.forEach((b,i)=>{if(b.st===0)un.push(DSN[i]);});
+  if(un.length)h+="<div class='note' style='padding:4px 0'>Не привязаны: "+un.join(", ")+" — читаются по порядку шины.</div>";
+  if(!busy)tbl.innerHTML=h;
+  tbl.querySelectorAll("select").forEach(s=>s.onchange=()=>{
+   const a=s.dataset.a,v=s.value,prev=B.bind.findIndex(b=>b.a===a);
+   if(v===""){ if(prev<0)return;
+    fetch("/api/ds_bind",{method:"POST",body:new URLSearchParams("role="+prev+"&set=0")})
+     .then(()=>{bindMsg("Роль «"+DSN[prev]+"» отвязана.");drawBind();});return;}
+   const rn=DSN[+v];
+   const warn=(v==="0")?" РОЛЬ ТСА УЧАСТВУЕТ В АВАРИЙНОМ СТОПЕ — после привязки проверьте её прогревом!":"";
+   if(!confirm("Привязать "+a+" к «"+rn+"»?"+warn))return;
+   fetch("/api/ds_bind",{method:"POST",body:new URLSearchParams("role="+v+"&addr="+a+"&set=1")})
+    .then(r=>r.text()).then(t=>{bindMsg(t==="ok"?"Привязано: "+rn+" ← "+a:"Ошибка: "+t);drawBind();});
+  });
+  if(rt&&!busy){
+   let rh="";
+   B.rtd.forEach((c,i)=>{
+    const cr=B.rtdBind.indexOf(i);
+    let sel="<select data-ch='"+i+"' "+(B.running?"disabled":"")+">";
+    RTDN.forEach((n,ri)=>{sel+="<option value='"+ri+"'"+(cr===ri?" selected":"")+">"+n+"</option>";});
+    sel+="</select>";
+    rh+="<div class='row' style='gap:8px'><span style='flex:1 1 150px;font-size:.85rem'>Канал GPIO"+c.gpio+"</span>"+
+        "<span style='width:52px'>"+fmt(c.t)+"</span>"+sel+"</div>";
+   });
+   rt.innerHTML=rh;
+   rt.querySelectorAll("select").forEach(s=>s.onchange=()=>{
+    const ch=+s.dataset.ch,role=+s.value,gpio=B.rtd[ch].gpio;
+    if(!confirm("Канал GPIO"+gpio+" → «"+RTDN[role]+"»? Второй канал получит другую роль."))return;
+    fetch("/api/rtd_bind",{method:"POST",body:new URLSearchParams("role="+role+"&ch="+ch)})
+     .then(r=>r.text()).then(t=>{bindMsg(t==="ok"?"Привязано: "+RTDN[role]+" ← GPIO"+gpio:"Ошибка: "+t);drawBind();});
+   });
+  }
+ }).catch(()=>{});
+}
+drawBind();setInterval(drawBind,2000);
 
 // --- команды ---
 function cmd(c){fetch("/api/cmd",{method:"POST",body:new URLSearchParams("c="+c)});}
