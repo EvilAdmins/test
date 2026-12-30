@@ -349,15 +349,22 @@ $("uiUpd").onclick=()=>{
  fetch("/api/ui_update",{method:"POST"})
  .then(r=>r.ok?alert("Обновление запущено. Результат смотрите во вкладке «Журнал», затем обновите страницу (Ctrl+F5)."):r.text().then(t=>alert("Не удалось: "+t)));
 };
-// --- источник управления: локально / облако (выбор сохраняется в браузере) ---
+// --- источник управления: локально / облако (выбор в браузере + на кубе) ---
+// Куб хранит источник сам (поле "ctl" в /api/status, сохраняется в NVS): морда при
+// переключении шлёт команду ctl_cloud/ctl_local, а при загрузке сверяется с кубом
+// (решение заказчика 2026-12-30). Встроенная морда всегда открыта из локальной
+// сети куба — команда идёт прямо на куб через /api/cmd.
+let lastCtlSend=0;                    // время последней ручной смены: 3 с не даём статусу «откатить» селектор
 function applySrc(){
  document.body.dataset.src=localStorage.getItem("src")||"local";
  document.querySelectorAll('input[name="src"]').forEach(x=>x.checked=(x.value===document.body.dataset.src));
 }
 document.querySelectorAll('input[name="src"]').forEach(x=>x.onchange=()=>{
  localStorage.setItem("src",x.value);applySrc();
+ lastCtlSend=Date.now();
+ cmd(x.value==="cloud"?"ctl_cloud":"ctl_local");   // сообщить кубу выбранный источник
  if(x.value==="cloud"){mqDevConnect();
-  alert("Режим «Облако»: активны только аварийный стоп и клапан воды.");}
+  alert("Режим «Облако»: активны аварийный стоп, клапан воды и переключение источника управления.");}
  else mqDevDisconnect();
 });
 applySrc();
@@ -483,7 +490,13 @@ function render(){
  $("logBox").textContent=(ST.log||[]).join("\n");
 }
 async function poll(){
- try{const r=await fetch("/api/status");ST=await r.json();render();}catch(e){}
+ try{const r=await fetch("/api/status");ST=await r.json();render();
+  // куб — источник истины по режиму управления: если селектор разошёлся с кубом
+  // (например, авария по связи вернула куб в «Локально»), селектор подтягивается
+  if(ST.ctl&&ST.ctl!==document.body.dataset.src&&Date.now()-lastCtlSend>3000){
+   localStorage.setItem("src",ST.ctl);applySrc();
+   logAdd("Куб сообщил источник управления: "+(ST.ctl==="cloud"?"Облако":"Локально"));}
+ }catch(e){}
 }
 poll();setInterval(poll,2000);
 </script></body></html>)HTML";

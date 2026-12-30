@@ -44,12 +44,20 @@ bool staConnected = false;             // подключена ли домашн
 String apSsid = WIFI_AP_SSID, apPass = WIFI_AP_PASS; // собственная сеть автоматики (NVS+SD, веб-морда)
 volatile bool uiUpdReq = false;        // запрос на обновление морды с GitHub
 // Облако (MQTT): удалённое управление из интернета. Настройки брокера — NVS+SD,
-// вкладка «Сеть». Из облака принимаются только аварийный стоп и клапан воды.
+// вкладка «Сеть». Из облака принимаются: аварийный стоп, клапан воды и источник
+// управления (ctl_cloud/ctl_local — решение заказчика 2026-12-30). Остальное — игнор.
 String mqttHost = MQTT_DEFAULT_HOST, mqttUser = MQTT_DEFAULT_USER;
 String mqttPass = MQTT_DEFAULT_PASS, mqttDevId = MQTT_DEFAULT_DEVID;
 uint16_t mqttPort = MQTT_DEFAULT_PORT;
 bool mqttOk = false;                   // подключён ли брокер
 uint32_t lastMqttTry = 0, lastTelemetry = 0;
+// Источник управления (решение заказчика 2026-12-30): false = «Локально» (по умолчанию,
+// аварий по потере связи НЕТ), true = «Облако» (при потере связи с брокером дольше
+// MQTT_LOST_EMG_MS и запущенном процессе — аварийное отключение). Выбор присылают
+// морды: команда ctl_cloud / ctl_local (POST /api/cmd или топик cmd/... из облака).
+// Хранится в NVS — переживает перезагрузку.
+bool ctlCloud = false;
+uint32_t lastMqttOk = 0;               // время последнего успешного контакта с брокером, мс
 Preferences nvs;   // хранение настроек веб-морды (как localStorage в браузере)
 
 // ---------- Состояние ----------
@@ -560,6 +568,7 @@ void settingsSave() {
   nvs.putString("mquser", mqttUser);
   nvs.putString("mqpass", mqttPass);
   nvs.putString("mqdev", mqttDevId);
+  nvs.putBool("ctlCloud", ctlCloud);  // источник управления «Локально»/«Облако» — из морд
   nvs.end();
   sdSettingsBackup();                   // копия всех калибровок и настроек на карту
 }
@@ -593,6 +602,7 @@ void settingsLoad() {
   mqttUser = nvs.getString("mquser", mqttUser);
   mqttPass = nvs.getString("mqpass", mqttPass);
   mqttDevId = nvs.getString("mqdev", mqttDevId);
+  ctlCloud = nvs.getBool("ctlCloud", false);  // по умолчанию «Локально» (решение заказчика 2026-12-30)
   nvs.end();
 }
 
@@ -697,6 +707,20 @@ void sdSettingsRestore() {              // файл на карте перекр
 }
 
 // ---------- Веб-сервер ----------
+// ---------- Источник управления: «Локально» / «Облако» (решение заказчика 2026-12-30) ----------
+// Меняется командами ctl_cloud / ctl_local — из встроенной морды (POST /api/cmd),
+// из облачной морды или из интернета (топик cmd/... — решение заказчика: доступ к
+// брокеру = право переключать). Выбор сохраняется в NVS и попадает в /api/status
+// и телеметрию полем "ctl" — морды при загрузке сверяются с кубом.
+void ctlSet(bool cloud) {
+  if (ctlCloud == cloud) return;        // значение не изменилось — память и журнал не трогаем
+  ctlCloud = cloud;
+  nvs.begin("cfg", false);              // открыть NVS на запись (тот же сегмент «cfg», что у настроек)
+  nvs.putBool("ctlCloud", ctlCloud);
+  nvs.end();
+  webLogAdd(String("Источник управления: ") + (cloud ? "Облако" : "Локально"));
+}
+
 void handleCmd(const String& c) {
   webLogAdd("Команда: " + c);
   if (c == "razgon") { emgAlarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW);
@@ -721,6 +745,8 @@ void handleCmd(const String& c) {
     waterValve2Apply(true);               // перекрытие держится до «Снять аварию»
     webLogAdd("Аварий стоп: вода перекрыта клапаном №2 (до «Снять аварию»)"); }
   else if (c == "estop") emergencyStop("Аварийный стоп", false, true);   // доступен и из облака; клапан воды №2 перекрывает воду
+  else if (c == "ctl_cloud") ctlSet(true);   // источник управления: «Облако» (слежение за связью включено)
+  else if (c == "ctl_local") ctlSet(false);  // источник управления: «Локально» (по умолчанию)
   else if (c == "emg_clear") {          // «Снять аварию»: снять ВСЕ ограничения, наложенные аварией, и вернуть
                                         // всё в режим СТАРТ: разгон → стабилизация → возврат в фазу,
                                         // которая была до аварии (был отбор голов — отбор голов,
@@ -818,6 +844,9 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
   else if (cmd == "water_on")  { wMode = W_MAN_ON;  webLogAdd("Вода: ВКЛ (облако)"); }
   else if (cmd == "water_off") { wMode = W_MAN_OFF; webLogAdd("Вода: ВЫКЛ (облако)"); }
   else if (cmd == "water_auto"){ wMode = W_AUTO;    webLogAdd("Вода: АВТО (облако)"); }
+  else if (cmd == "ctl_cloud") ctlSet(true);   // источник: «Облако» — менять из интернета может любой
+                                               // с доступом к брокеру (решение заказчика 2026-12-30)
+  else if (cmd == "ctl_local") ctlSet(false);  // источник: «Локально» — fail-safe связи выключается
   else webLogAdd("Из облака команда не принята (запрещено): " + cmd);
 }
 
@@ -852,6 +881,7 @@ void mqttTelemetry() {                  // компактный статус в 
     ",\"leak1\":" + String(leak1 ? "true" : "false") +
     ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
     ",\"w2Power\":" + String(w2Power ? "true" : "false") +
+    ",\"ctl\":\"" + String(ctlCloud ? "cloud" : "local") + "\"" +
     ",\"time\":\"" + rtcNowStr() + "\"}";
   mqtt.publish((mqttTopicBase() + "/telemetry").c_str(), s.c_str());
 }
@@ -977,6 +1007,9 @@ void webSetup() {
       ",\"mqHost\":\"" + mqttHost + "\",\"mqPort\":" + String(mqttPort) +
       ",\"mqUser\":\"" + mqttUser + "\"" +
       ",\"mqDev\":\"" + mqttDevId + "\"" +
+      // источник управления «Локально»/«Облако» (решение заказчика 2026-12-30):
+      // морды сверяют свой селектор с этим полем — куб источник только он знает
+      ",\"ctl\":\"" + String(ctlCloud ? "cloud" : "local") + "\"" +
       ",\"apIp\":\"" + WiFi.softAPIP().toString() + "\"" +
       ",\"apSsid\":\"" + apSsid + "\"" +
       ",\"staSsid\":\"" + wifiSsid + "\"" +
@@ -1151,5 +1184,21 @@ void loop() {
     }
     mqtt.loop();
     if (now - lastTelemetry >= MQTT_TELEMETRY_MS) { lastTelemetry = now; mqttTelemetry(); }
+  }
+  // ---------- Fail-safe облака (раздел 12 правил.md; решение заказчика 2026-12-30) ----------
+  // Метка «контакт с брокером есть» обновляется при каждом проходе, пока брокер на связи
+  // (вне guard'а staConnected: если упал Wi-Fi — connected() тоже false, таймер идёт).
+  if (mqtt.connected()) lastMqttOk = now;
+  // Режим «Облако» + процесс запущен + аварии нет + контакта нет дольше MQTT_LOST_EMG_MS
+  // → СУЩЕСТВУЮЩАЯ аварийная процедура emergencyStop: клапаны отбора закрыты, РМ-2м
+  // пауза + разгон выкл, зуммер, фаза отбора запоминается для «Снять аварию». Вода НЕ
+  // перекрывается (leak=false, closeW2=false): клапан №1 открыт (охлаждение), клапан №2
+  // не трогается — он закрывается только при проливе и «Аварийном стопе». Снятие аварии —
+  // только вручную («Снять аварию»), решение заказчика 2026-12-30.
+  if (ctlCloud && running && !emgAlarm && now - lastMqttOk >= MQTT_LOST_EMG_MS) {
+    emergencyStop("Потеря связи с сервером >" + String(MQTT_LOST_EMG_MS / 1000UL) + " с",
+                  false, false);
+    ctlSet(false);                      // авто-возврат источника в «Локально»: повторных
+                                        // срабатываний не будет, пока оператор не выберет «Облако»
   }
 }
