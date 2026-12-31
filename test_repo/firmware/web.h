@@ -153,12 +153,7 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
 <!-- ===== КАЛИБРОВКА ===== -->
 <section id="t-cal" hidden>
  <div class="panel"><h2>Привязка датчиков</h2>
-  <p class="note">Грейте датчик рукой или остудите мокрой тряпкой — в таблице видно, какая строка «поехала». Выберите роль в строке датчика: привязка хранится в кубе (NVS) и не зависит от порядка на шине. До привязки роли читаются по порядку шины (как раньше). Привязка — только при остановленном процессе. ТСА и Царга 1/2 участвуют в аварийном стопе: потеря привязанного датчика при процессе — авария.</p>
   <div id="dsBindTbl"></div>
-  <h2 style="margin-top:14px">Привязка PT1000 (MAX31865)</h2>
-  <p class="note">У PT1000 серийников нет — «адресом» служит гнездо (канал CS GPIO12/13). Грейте нижний датчик: канал с растущей температурой — «Царга 2 (низ)», второй — «Царга 1 (верх)». При перестыковке разъёмов просто перепривяжите роли.</p>
-  <div id="rtdBindTbl"></div>
-  <p class="note" id="dsBindMsg" style="margin-top:6px"></p>
  </div>
  <div class="panel"><h2>Смещения DS18B20, °C</h2>
   <div class="row" id="calDs"></div>
@@ -287,6 +282,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
  document.querySelectorAll("#tabs button").forEach(x=>x.classList.remove("act"));
  b.classList.add("act");
  ["ov","valves","cal","net","log"].forEach(t=>$("t-"+t).hidden=t!==b.dataset.t);
+ if(b.dataset.t==="cal")drawBind();                  // открыли «Калибровку» — рисуем таблицу привязки
 });
 
 // --- смещения DS18B20 (4 шт.: ТСА, куб, вода вых.1, вода вых.2) ---
@@ -316,13 +312,21 @@ if($("calRtdSave"))$("calRtdSave").onclick=()=>{
  fetch("/api/set_rtd",{method:"POST",body:new URLSearchParams(q)});};
 
 // --- T-007: привязка датчиков к ролям («Привязка датчиков», /api/ds) ---
-function bindMsg(s){const m=$("dsBindMsg");if(m)m.textContent=s;}
+// Вид и поведение — как в демо-морде (решения Сессий 56–57): без строки
+// «Не привязаны», без всплывающих подтверждений; выбранные роли применяются
+// кнопкой «Сохранить» разом («один адрес — одна роль» и перестановку каналов
+// PT1000 выполняет сам куб — API /api/ds_bind, /api/rtd_bind). Таблица
+// перерисовывается при открытии вкладки и после сохранения; живые температуры
+// обновляются текстом каждые 2 с — выбор в селекторах не сбрасывается.
+function dsShort(a){return a&&a.length>12?a.slice(0,6)+"…"+a.slice(-3):a;}
+let BD=null,bindMsgText="";            // последнее состояние /api/ds и текст сообщения
+function bindMsg(s){bindMsgText=s;const m=$("dsBindMsg");if(m)m.textContent=s;}
 function drawBind(){
  if($("t-cal").hidden)return;                     // вкладка не открыта — не дёргаем
- const tbl=$("dsBindTbl"),rt=$("rtdBindTbl");if(!tbl)return;
+ const tbl=$("dsBindTbl");if(!tbl)return;
  fetch("/api/ds").then(r=>r.json()).then(B=>{
-  if(!B||!B.found)return;
-  let h="",busy=tbl.querySelector("select")==document.activeElement;
+  if(!B||!B.found)return;BD=B;
+  let h="";
   const roleOf={};B.bind.forEach((b,i)=>{if(b.a)roleOf[b.a]=i;});
   B.bind.forEach((b,i)=>{if(b.a&&!B.found.some(f=>f.a===b.a))
    h+="<div class='row' style='color:var(--warn)'>"+DSN[i]+": привязан "+b.a+" — НЕ НАЙДЕН на шине!</div>";});
@@ -331,44 +335,62 @@ function drawBind(){
    let sel="<select data-a='"+f.a+"' "+(B.running?"disabled":"")+"><option value=''>— не привязан</option>";
    DSN.forEach((n,i)=>{sel+="<option value='"+i+"'"+(r===i?" selected":"")+">"+n+"</option>";});
    sel+="</select>";
-   h+="<div class='row' style='gap:8px'><span style='flex:1 1 150px;font-size:.85rem'>"+f.a+"</span>"+
-      "<span style='width:52px'>"+fmt(f.t)+"</span>"+sel+"</div>";
+   h+="<div class='row' style='gap:8px'><span style='flex:1 1 150px;font-size:.85rem'>"+dsShort(f.a)+"</span>"+
+      "<span class='bdT' data-a='"+f.a+"' style='width:52px'>"+fmt(f.t)+"</span>"+sel+"</div>";
   });
-  const un=[];B.bind.forEach((b,i)=>{if(b.st===0)un.push(DSN[i]);});
-  if(un.length)h+="<div class='note' style='padding:4px 0'>Не привязаны: "+un.join(", ")+" — читаются по порядку шины.</div>";
-  if(!busy)tbl.innerHTML=h;
-  tbl.querySelectorAll("select").forEach(s=>s.onchange=()=>{
-   const a=s.dataset.a,v=s.value,prev=B.bind.findIndex(b=>b.a===a);
-   if(v===""){ if(prev<0)return;
-    fetch("/api/ds_bind",{method:"POST",body:new URLSearchParams("role="+prev+"&set=0")})
-     .then(()=>{bindMsg("Роль «"+DSN[prev]+"» отвязана.");drawBind();});return;}
-   const rn=DSN[+v];
-   const warn=(v==="0")?" РОЛЬ ТСА УЧАСТВУЕТ В АВАРИЙНОМ СТОПЕ — после привязки проверьте её прогревом!":"";
-   if(!confirm("Привязать "+a+" к «"+rn+"»?"+warn))return;
-   fetch("/api/ds_bind",{method:"POST",body:new URLSearchParams("role="+v+"&addr="+a+"&set=1")})
-    .then(r=>r.text()).then(t=>{bindMsg(t==="ok"?"Привязано: "+rn+" ← "+a:"Ошибка: "+t);drawBind();});
+  B.rtd.forEach((c,i)=>{
+   const cr=B.rtdBind.indexOf(i);
+   let sel="<select data-ch='"+i+"' "+(B.running?"disabled":"")+">";
+   RTDN.forEach((n,ri)=>{sel+="<option value='"+ri+"'"+(cr===ri?" selected":"")+">"+n+"</option>";});
+   sel+="</select>";
+   h+="<div class='row' style='gap:8px;margin-top:6px'><span style='flex:1 1 150px;font-size:.85rem'>PT1000 · GPIO"+c.gpio+"</span>"+
+      "<span class='bdT' data-ch='"+i+"' style='width:52px'>"+fmt(c.t)+"</span>"+sel+"</div>";
   });
-  if(rt&&!busy){
-   let rh="";
-   B.rtd.forEach((c,i)=>{
-    const cr=B.rtdBind.indexOf(i);
-    let sel="<select data-ch='"+i+"' "+(B.running?"disabled":"")+">";
-    RTDN.forEach((n,ri)=>{sel+="<option value='"+ri+"'"+(cr===ri?" selected":"")+">"+n+"</option>";});
-    sel+="</select>";
-    rh+="<div class='row' style='gap:8px'><span style='flex:1 1 150px;font-size:.85rem'>Канал GPIO"+c.gpio+"</span>"+
-        "<span style='width:52px'>"+fmt(c.t)+"</span>"+sel+"</div>";
-   });
-   rt.innerHTML=rh;
-   rt.querySelectorAll("select").forEach(s=>s.onchange=()=>{
-    const ch=+s.dataset.ch,role=+s.value,gpio=B.rtd[ch].gpio;
-    if(!confirm("Канал GPIO"+gpio+" → «"+RTDN[role]+"»? Второй канал получит другую роль."))return;
-    fetch("/api/rtd_bind",{method:"POST",body:new URLSearchParams("role="+role+"&ch="+ch)})
-     .then(r=>r.text()).then(t=>{bindMsg(t==="ok"?"Привязано: "+RTDN[role]+" ← GPIO"+gpio:"Ошибка: "+t);drawBind();});
-   });
-  }
+  h+="<div class='row' style='margin-top:10px'><button class='cmd' id='bindSave'>Сохранить</button>"+
+     "<span id='dsBindMsg' style='font-size:.85rem;color:var(--ok)'></span></div>";
+  tbl.innerHTML=h;
+  const m=$("dsBindMsg");if(m)m.textContent=bindMsgText; // сообщение не пропадает после перерисовки
+  $("bindSave").onclick=bindSave;
  }).catch(()=>{});
 }
-drawBind();setInterval(drawBind,2000);
+// применение выбранных привязок кнопкой «Сохранить» (без всплывающих подтверждений)
+function bindSave(){
+ const tbl=$("dsBindTbl");if(!tbl||!BD)return;
+ const jobs=[];
+ tbl.querySelectorAll("select[data-a]").forEach(s=>{
+  const a=s.dataset.a,v=s.value;
+  if(v===""){                      // отвязка: роль остаётся пустой, читается по порядку шины
+   const prev=BD.bind.findIndex(b=>b.a===a);
+   if(prev>=0)jobs.push(fetch("/api/ds_bind",{method:"POST",body:new URLSearchParams("role="+prev+"&set=0")}).then(r=>r.text()));
+   return;}
+  const cur=BD.bind.findIndex(b=>b.a===a);
+  if(cur===+v)return;              // без изменений — запрос не нужен
+  jobs.push(fetch("/api/ds_bind",{method:"POST",body:new URLSearchParams("role="+v+"&addr="+a+"&set=1")}).then(r=>r.text()));
+ });
+ tbl.querySelectorAll("select[data-ch]").forEach(s=>{
+  const ch=+s.dataset.ch,role=+s.value;
+  if(BD.rtdBind[role]===ch)return; // без изменений
+  jobs.push(fetch("/api/rtd_bind",{method:"POST",body:new URLSearchParams("role="+role+"&ch="+ch)}).then(r=>r.text()));
+ });
+ Promise.all(jobs).then(rs=>{
+  const err=rs.find(t=>t!=="ok");
+  drawBind();                      // перерисовка по состоянию куба — только по кнопке
+  bindMsg(err?("Ошибка: "+err):"Сохранено ✓");
+ }).catch(()=>bindMsg("Ошибка связи с кубом."));
+}
+// живые температуры: только текстом, без пересборки таблицы (не сбрасывает выбор)
+function bindTemps(){
+ if($("t-cal").hidden||!BD)return;
+ const tbl=$("dsBindTbl");if(!tbl)return;
+ fetch("/api/ds").then(r=>r.json()).then(B=>{
+  if(!B||!B.found)return;BD=B;
+  tbl.querySelectorAll(".bdT").forEach(sp=>{
+   if(sp.dataset.a!==undefined){const f=B.found.find(x=>x.a===sp.dataset.a);if(f)sp.textContent=fmt(f.t);}
+   else{const c=B.rtd[+sp.dataset.ch];if(c)sp.textContent=fmt(c.t);}
+  });
+ }).catch(()=>{});
+}
+drawBind();setInterval(bindTemps,2000);
 
 // --- команды ---
 function cmd(c){fetch("/api/cmd",{method:"POST",body:new URLSearchParams("c="+c)});}
