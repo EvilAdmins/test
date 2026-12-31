@@ -158,12 +158,12 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
  <div class="panel"><h2>Смещения DS18B20, °C</h2>
   <div class="row" id="calDs"></div>
   <button class="cmd" id="calDsSave" style="margin-top:8px">Сохранить</button>
-  <p class="note">Сравни с эталонным термометром и введи поправку (−10…+10). На шине 4 датчика: ТСА, Куб, Вода вых.1, Вода вых.2. Точки «Царга 1 (верх)» и «Царга 2 (низ)» измеряются только PT1000 (см. ниже).</p>
+  <p class="note">Датчики DS18B20 привязаны по серийным номерам.</p>
  </div>
  <div class="panel"><h2>Смещения PT1000 (MAX31865), °C</h2>
   <div class="row" id="calRtd"></div>
   <button class="cmd" id="calRtdSave" style="margin-top:8px">Сохранить</button>
-  <p class="note">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж. стали через MAX31865 (4-wire, опорный резистор 4300 Ом). Это основные и единственные датчики этих точек — резервных DS18B20 на царге нет. Поправка −10…+10, хранится в NVS+SD.</p>
+  <p class="note">«Царга 1 (верх)» и «Царга 2 (низ)» — PT1000 в гильзе из нерж. стали через MAX31865 (4-wire, опорный резистор 4300 Ом).</p>
  </div>
  <div class="panel"><h2>Счетчик расхода воды</h2>
   <div class="row"><label>Импульсов на литр (YF-S201) <input id="calFlow" type="number" style="width:80px"></label>
