@@ -123,6 +123,12 @@ bool emgAlarm = false;
 String alarmMsg = "";
 
 uint32_t lastLcd = 0, lastDs = 0, lastPzem = 0;
+// П-3 (Сессия 57): неблокирующие DS18B20 — конверт запускается без ожидания,
+// чтение готовых показаний через DS_CONV_MS (config.h). Пока конверт идёт
+// (~375 мс при 11 бит), loop свободен: клапаны, дозирование, MQTT, веб-сервер
+// не простаивают.
+bool     dsConvWait = false;   // конверт DS18B20 запущен и ещё не прочитан
+uint32_t dsReqMs = 0;          // millis() момента запуска конверта
 
 String rtcNowStr() {                   // «2026-12-08 15:40» из DS3231; при отсутствии RTC — пусто
   if (!rtcOk) return "";
@@ -414,8 +420,11 @@ float dsRoleTemp(uint8_t role) {
 }
 
 void readDs() {
-  ds.requestTemperatures();
-  // T-007: скан шины — адреса и показания всех найденных датчиков (чтение из
+  // П-3 (Сессия 57): конверт запускается ЗАРАНЕЕ и без ожидания (в loop() —
+  // requestTemperatures() при setWaitForConversion(false)); сюда попадаем через
+  // DS_CONV_MS после запуска, когда показания готовы — здесь ТОЛЬКО чтение
+  // скратчпадов, loop не замирает. Дальше — прежний код (T-007):
+  // скан шины — адреса и показания всех найденных датчиков (чтение из
   // скратчпадов, нового конверта не запускаем). Роль привязана (NVS, морда
   // «Калибровка» → «Привязка датчиков») → температура по адресу привязки;
   // НЕ привязана → прежний путь: по порядку шины (IDX_*). Точки: ТСА, куб,
@@ -992,6 +1001,10 @@ void webSetup() {
   // ---------- Запрос обновления морды с GitHub (POST /api/ui_update) ----------
   // Само скачивание выполняется в loop() по флагу — веб-сервер не блокируется.
   server.on("/api/ui_update", HTTP_POST, [](AsyncWebServerRequest* r) {
+    // П-3 (Сессия 57): скачивание морды и запись на SD замораживают loop на
+    // секунды — при запущенном процессе запрещено. Кнопка в морде при running
+    // неактивна; проверка на сервере — защита от прямого вызова API.
+    if (running) { r->send(409, "text/plain", "остановите процесс"); return; }
     if (sdOk && staConnected) { uiUpdReq = true; r->send(200, "text/plain", "started"); }
     else r->send(400, "text/plain", sdOk ? "нужна домашняя сеть" : "SD-карта не найдена");
   });
@@ -1330,6 +1343,10 @@ void setup() {
 
   ds.begin();
   ds.setResolution(11);
+  // П-3 (Сессия 57): конверт без блокировки loop — requestTemperatures() только
+  // отправляет команду «мерить» и сразу возвращается; готовые показания читаем
+  // через DS_CONV_MS (config.h) в loop().
+  ds.setWaitForConversion(false);
 
   // PT1000 (MAX31865) — царга верх/низ, 4-wire, общая SPI с SD-картой
   rtdOk = rtdTs1.begin(MAX31865_4WIRE) && rtdTs2.begin(MAX31865_4WIRE);
@@ -1346,8 +1363,21 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
-  if (uiUpdReq) { uiUpdReq = false; uiUpdateFromGithub(); }   // морда с GitHub → SD
-  if (now - lastDs >= 800)   { lastDs = now; readDs(); }
+  if (uiUpdReq) {                                             // морда с GitHub → SD
+    uiUpdReq = false;
+    // П-3 (Сессия 57): страховка — запрос мог прийти прямо перед стартом процесса;
+    // обновление морды во время процесса запрещено (замораживает loop на секунды).
+    if (running) webLogAdd("Обновление морды отклонено: идёт процесс");
+    else uiUpdateFromGithub();
+  }
+  // П-3 (Сессия 57): неблокирующие DS18B20 — раз в 800 мс запускаем конверт
+  // (мгновенно, без ожидания), через DS_CONV_MS читаем готовые показания.
+  // Темп обновления температур прежний (каждые 800 мс), loop не замирает.
+  if (now - lastDs >= 800 && !dsConvWait) {
+    lastDs = now;
+    ds.requestTemperatures(); dsReqMs = now; dsConvWait = true;
+  }
+  if (dsConvWait && now - dsReqMs >= DS_CONV_MS) { dsConvWait = false; readDs(); }
   readFlow();
   if (now - lastPzem >= 1000) { lastPzem = now; readPzem(); }
   readPressure();
