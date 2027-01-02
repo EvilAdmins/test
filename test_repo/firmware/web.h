@@ -106,10 +106,17 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
 <section id="t-valves" hidden>
  <div class="panel"><h2>Клапаны отбора</h2>
   <table>
-   <tr><th>Клапан</th><th>Пин</th><th>Состояние</th><th>Доза</th></tr>
-   <tr><td>Узел №1 — головы</td><td>GPIO10</td><td id="cl1">—</td><td id="cd1">—</td></tr>
-   <tr><td>Узел №2 — тело</td><td>GPIO11</td><td id="cl2">—</td><td id="cd2">—</td></tr>
+   <tr><th>Клапан</th><th>Пин</th><th>Состояние</th><th>Доза</th><th>Ручной режим</th></tr>
+   <tr><td>Узел №1 — головы</td><td>GPIO10</td><td id="cl1">—</td><td id="cd1">—</td>
+    <td><span class="seg" id="sel1Seg" role="radiogroup" aria-label="Узел №1: АВТО / ВЫКЛ / ВКЛ"><button data-m="auto" aria-checked="true">АВТО</button><button data-m="off" aria-checked="false">ВЫКЛ</button><button data-m="on" aria-checked="false">ВКЛ</button></span></td></tr>
+   <tr><td>Узел №2 — тело</td><td>GPIO11</td><td id="cl2">—</td><td id="cd2">—</td>
+    <td><span class="seg" id="sel2Seg" role="radiogroup" aria-label="Узел №2: АВТО / ВЫКЛ / ВКЛ"><button data-m="auto" aria-checked="true">АВТО</button><button data-m="off" aria-checked="false">ВЫКЛ</button><button data-m="on" aria-checked="false">ВКЛ</button></span></td></tr>
+   <tr><td>Вода охлаждения (НО)</td><td>GPIO16</td><td id="clW">—</td><td>—</td>
+    <td><span class="seg" id="w1Seg" role="radiogroup" aria-label="Вода охлаждения: АВТО / ВЫКЛ / ВКЛ"><button data-w="auto" aria-checked="true">АВТО</button><button data-w="off" aria-checked="false">ВЫКЛ</button><button data-w="on" aria-checked="false">ВКЛ</button></span></td></tr>
+   <tr><td>Вода №2 (перекрытие при проливе, НО)</td><td>GPIO47</td><td id="clW2">—</td><td>—</td>
+    <td><span class="seg" id="w2Seg" role="radiogroup" aria-label="Вода №2: АВТО / ВЫКЛ / ВКЛ"><button data-m="auto" aria-checked="true">АВТО</button><button data-m="off" aria-checked="false">ВЫКЛ</button><button data-m="on" aria-checked="false">ВКЛ</button></span></td></tr>
   </table>
+  <p class="note" style="margin-top:6px">Ручной режим: АВТО — управляет автоматика; ВКЛ/ВЫКЛ — принудительно, до смены режима (после перезагрузки куба — АВТО). Вода — НО: ВКЛ = питание → ЗАКРЫТ, ВЫКЛ = без питания → ОТКРЫТ. Пролив и «Аварийный стоп» перекрывают Воду №2 при любом ручном режиме.</p>
  </div>
  <div class="panel"><h2>Настройки дозирования</h2>
   <div class="row">
@@ -420,6 +427,13 @@ $("qStart").onclick=()=>cmd("start");$("qStop").onclick=()=>{if(!mqDevSend("esto
 const emgClear=()=>cmd("emg_clear");
 $("qClear").onclick=emgClear;$("qClear2").onclick=emgClear;
 document.querySelectorAll("#waterSeg button").forEach(b=>b.onclick=()=>{if(!mqDevSend("water_"+b.dataset.w))cmd("water_"+b.dataset.w);});
+// T-017 (Сессия 61): ручные режимы клапанов в таблице «Клапаны отбора» — только
+// локально (MQTT-whitelist облака не расширялся, решение Сессии 53). Вода №1 в
+// таблице шлёт те же команды water_*, что и панель «Вода» (waterSeg).
+document.querySelectorAll("#sel1Seg button").forEach(b=>b.onclick=()=>cmd("sel1_"+b.dataset.m));
+document.querySelectorAll("#sel2Seg button").forEach(b=>b.onclick=()=>cmd("sel2_"+b.dataset.m));
+document.querySelectorAll("#w2Seg button").forEach(b=>b.onclick=()=>cmd("w2_"+b.dataset.m));
+document.querySelectorAll("#w1Seg button").forEach(b=>b.onclick=()=>{if(!mqDevSend("water_"+b.dataset.w))cmd("water_"+b.dataset.w);});
 document.querySelectorAll("#pasSeg button").forEach(b=>b.onclick=()=>{
  fetch("/api/set",{method:"POST",body:new URLSearchParams("past="+(b.dataset.p=="1"?1:0))});});
 
@@ -599,11 +613,18 @@ function render(){
  $("cl2").textContent=ST.vBody?"ОТКРЫТ":"закрыт";
  const d2=ST.selPhase=="BODY"?(ST.bRate||0)/(ST.bMax||6000):0;
  $("cd2").textContent=Math.round(Math.min(1,d2)*100)+"%";
+ // T-017: состояния воды в таблице «Клапаны отбора» (НО: питание = ЗАКРЫТ)
+ $("clW").textContent=ST.wPower?"ЗАКРЫТ (питание)":"ОТКРЫТ (без питания)";
+ $("clW2").textContent=ST.w2Power?"ЗАКРЫТ (питание)":"ОТКРЫТ (без питания)";
  // сегменты
  document.querySelectorAll("#pasSeg button").forEach(b=>b.setAttribute("aria-checked",
   (b.dataset.p=="1")==ST.past?"true":"false"));
- document.querySelectorAll("#waterSeg button").forEach(b=>b.setAttribute("aria-checked",
+ document.querySelectorAll("#waterSeg button, #w1Seg button").forEach(b=>b.setAttribute("aria-checked",
   b.dataset.w===ST.wMode?"true":"false"));
+ // T-017: ручные режимы клапанов (m1/m2/w2Mode из /api/status)
+ [["sel1Seg",ST.m1],["sel2Seg",ST.m2],["w2Seg",ST.w2Mode]].forEach(([id,v])=>
+  document.querySelectorAll("#"+id+" button").forEach(b=>
+   b.setAttribute("aria-checked",b.dataset.m===(v||"auto")?"true":"false")));
  $("waterHint").textContent=ST.wMode=="auto"?"термостат":"ручное";
  // клапан воды (НО)
  $("wCtlT").textContent=f1(Math.max(ST.water1||0,ST.water2||0));

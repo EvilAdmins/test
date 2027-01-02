@@ -209,6 +209,13 @@ void valvesAllClosed() {
 // ВЫКЛ = клапан ОТКРЫТ; «АВТО» = термостат по максимуму из вых.1/вых.2.
 enum WMode { W_AUTO, W_MAN_OFF, W_MAN_ON };
 WMode wMode = W_AUTO;
+// T-017 (Сессия 61): ручные режимы клапанов (АВТО/ВЫКЛ/ВКЛ) — приоритет над
+// автоматикой. Хранятся только в памяти: после перезагрузки куба все клапаны
+// возвращаются под автоматику (АВТО) — безопасный дефолт (как у Воды №1).
+// Авария (пролив/«Аварийный стоп») выше ручного режима.
+WMode selMan1 = W_AUTO;   // узел №1 — головы (+пастеризация): ВКЛ = открыт постоянно
+WMode selMan2 = W_AUTO;   // узел №2 — тело: ВКЛ = открыт постоянно
+WMode w2Mode  = W_AUTO;   // Вода №2 (НО): ВКЛ = питание → ЗАКРЫТ; ВЫКЛ = без питания → ОТКРЫТ
 bool wPower = false;          // питание на катушке НО-клапана (true = клапан ЗАКРЫТ)
 float wTMax = WATER_T_MAX_DEFAULT;   // пороги термостата (NVS)
 float wTMin = WATER_T_MIN_DEFAULT;
@@ -252,6 +259,16 @@ void waterValve2Apply(bool power) {
   digitalWrite(PIN_WATER_VALVE_2, power ? WATER_VALVE_POWER_STATE : !WATER_VALVE_POWER_STATE);
 }
 
+// T-017 (Сессия 61): применение ручного режима Воды №2 — вызывается на каждом
+// проходе loop(). Приоритет аварии: пока w2Latched (пролив/«Аварийный стоп»),
+// питание подаётся (вода ЗАКРЫТА) независимо от выбора оператора. П-2 fail-safe
+// не затронут: потеря связи закрывает клапаны отбора, воду №2 НЕ перекрывает
+// (emergencyStop с closeW2=false latch не ставит). АВТО/ВЫКЛ — клапан обесточен
+// (НО: ОТКРЫТ), ВКЛ — питание подано (НО: ЗАКРЫТ).
+void waterValve2Manual() {
+  waterValve2Apply(w2Latched || w2Mode == W_MAN_ON);
+}
+
 // ---------- Дозирование отбора ----------
 void selectionDose() {
   // АВАРИЯ (П-1, Сессия 50): дозирование остановлено, ВСЕ клапаны отбора закрыты.
@@ -276,19 +293,31 @@ void selectionDose() {
   uint32_t inPeriod = now - periodStart;
 
   bool headsOpen = false, bodyOpen = false;
-  if (selPhase == SEL_HEADS && headsRate > 0) {
+  // T-017 (Сессия 61): ручной режим узла имеет приоритет над ШИМ дозирования.
+  // ВКЛ — клапан открыт постоянно; ВЫКЛ — закрыт принудительно; АВТО — ШИМ как раньше.
+  if (selMan1 != W_AUTO) {
+    headsOpen = selMan1 == W_MAN_ON;
+  } else if (selPhase == SEL_HEADS && headsRate > 0) {
     float duty = fminf(1.0f, headsRate / headsValveMax);        // доля периода, 0..1
     headsOpen = inPeriod < (uint32_t)(duty * selPeriod * 1000);
+  }
+  if (selMan2 != W_AUTO) {
+    bodyOpen = selMan2 == W_MAN_ON;
   } else if (selPhase == SEL_BODY && bodyRate > 0) {
     float duty = fminf(1.0f, bodyRate / bodyValveMax);
     bodyOpen = inPeriod < (uint32_t)(duty * selPeriod * 1000);
   }
   // Пастеризация: в фазе тела при ВКЛ отборе узел №1 дозирует pastRate
   // параллельно с телом (независимая доля, тот же период), без цели по объёму.
+  // При ручном ВКЛ узла №1 клапан уже открыт — паста течёт, учёт по пропускной
+  // способности узла; при ВЫКЛ узла паста не течёт.
   bool pastOpen = false;
   if (selPhase == SEL_BODY && pastOn && pastRate > 0) {
-    float duty = fminf(1.0f, pastRate / headsValveMax);
-    pastOpen = inPeriod < (uint32_t)(duty * selPeriod * 1000);
+    if (selMan1 == W_MAN_ON) pastOpen = true;
+    else if (selMan1 == W_AUTO) {
+      float duty = fminf(1.0f, pastRate / headsValveMax);
+      pastOpen = inPeriod < (uint32_t)(duty * selPeriod * 1000);
+    }
   }
   valveWrite(PIN_VALVE_HEADS, headsOpen || pastOpen);   // узел №1: головы ИЛИ пастеризация
   valveWrite(PIN_VALVE_BODY, bodyOpen);
@@ -297,11 +326,15 @@ void selectionDose() {
 
   // Учёт отобранного объёма (расчётный: заданная скорость × время открытого состояния).
   // lastTick объявлен в начале функции (общий с аварийным выходом П-1).
+  // T-017 (Сессия 61): учёт с ручными режимами. АВТО — как раньше (заданная
+  // скорость × время открытого состояния). Ручной ВКЛ — клапан открыт ПОЛНОСТЬЮ,
+  // учёт по пропускной способности узла («Поток клапана 100%» на «Калибровке»).
+  // Ручной ВЫКЛ — клапан закрыт, учёт не идёт (headsOpen=false). Цели считаются.
   float dt = lastTick ? (now - lastTick) / 1000.0f : 0;
   lastTick = now;
-  if (headsOpen) selVolumeHeadMl += headsRate / 3600.0f * dt;
-  if (pastOpen)  selVolumePastMl += pastRate / 3600.0f * dt;
-  if (bodyOpen)  selVolumeBodyMl += bodyRate / 3600.0f * dt;
+  if (headsOpen) selVolumeHeadMl += (selMan1 == W_MAN_ON ? headsValveMax : headsRate) / 3600.0f * dt;
+  if (pastOpen)  selVolumePastMl  += (selMan1 == W_MAN_ON ? headsValveMax : pastRate) / 3600.0f * dt;
+  if (bodyOpen)  selVolumeBodyMl  += (selMan2 == W_MAN_ON ? bodyValveMax : bodyRate) / 3600.0f * dt;
 
   // Автопереход/автофиниш по целевым объёмам (веб-морда: «Объём голов/тела, мл»)
   if (running && !emgAlarm) {
@@ -834,14 +867,14 @@ void handleCmd(const String& c) {
   if (c == "razgon") { emgAlarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW);
     rectProcessReset();                 // рестарт: с разгона/стабилизации, не с тела
     preEmgPhase = SEL_OFF; emgRestore = false;  // обычный старт: доаварийную фазу не восстанавливаем
-    w2Latched = false; waterValve2Apply(false); // любой запуск процесса открывает воду (клапан №2 ОТКРЫТ)
+    w2Latched = false; w2Mode = W_AUTO; waterValve2Apply(false); // запуск открывает воду (№2 ОТКРЫТ), ручной режим №2 → АВТО
     setPowerMode(true); running = true; processStartMs = millis(); energyAtStart = energyKwh;
     waterLitres = 0; }
   else if (c == "pause") { rm2mPause(true); }
   else if (c == "start") { emgAlarm = false; alarmMsg = ""; digitalWrite(PIN_BUZZER, LOW); running = true;
     rectProcessReset();                 // рестарт: с разгона/стабилизации, не с тела
     preEmgPhase = SEL_OFF; emgRestore = false;  // обычный старт: доаварийную фазу не восстанавливаем
-    w2Latched = false; waterValve2Apply(false); // любой запуск процесса открывает воду (клапан №2 ОТКРЫТ)
+    w2Latched = false; w2Mode = W_AUTO; waterValve2Apply(false); // запуск открывает воду (№2 ОТКРЫТ), ручной режим №2 → АВТО
     rm2mPause(false); processStartMs = millis(); energyAtStart = energyKwh; waterLitres = 0;
     webLogAdd("Старт процесса"); }
   else if (c == "stop") { digitalWrite(PIN_BUZZER, LOW); emgAlarm = false; alarmMsg = "";
@@ -863,6 +896,7 @@ void handleCmd(const String& c) {
     leak1 = false;                      // если лента ещё мокрая — авария вернётся через 0,5 с (антидребезг)
     waterLostSince = 0;
     w2Latched = false;                  // клапан воды №2: питание снято — ОТКРЫТ (вода снова идёт)
+    w2Mode = W_AUTO;                    // T-017: ручной режим Воды №2 → АВТО (вода под аварийной логикой)
     waterValve2Apply(false);
     wMode = W_AUTO;                     // клапан воды №1 — обратно под термостат (АВТО)
     rectProcessReset();                 // процесс с разгона/стабилизации, не с отбора
@@ -885,6 +919,20 @@ void handleCmd(const String& c) {
   else if (c == "water_auto") { wMode = W_AUTO; webLogAdd("Клапан воды: АВТО (термостат)"); }
   else if (c == "water_on")  { wMode = W_MAN_ON;  webLogAdd("Клапан воды: ВКЛ (питание, закрыт)"); }
   else if (c == "water_off") { wMode = W_MAN_OFF; webLogAdd("Клапан воды: ВЫКЛ (без питания, открыт)"); }
+  // T-017 (Сессия 61): ручные режимы клапанов отбора и Воды №2 — только локально
+  // (MQTT-whitelist облака не расширяется, решение Сессии 53).
+  else if (c == "sel1_auto") { selMan1 = W_AUTO;    webLogAdd("Узел №1: АВТО (дозирование)"); }
+  else if (c == "sel1_off")  { selMan1 = W_MAN_OFF; webLogAdd("Узел №1: ВЫКЛ вручную (закрыт)"); }
+  else if (c == "sel1_on")   { selMan1 = W_MAN_ON;  webLogAdd("Узел №1: ВКЛ вручную (открыт)"); }
+  else if (c == "sel2_auto") { selMan2 = W_AUTO;    webLogAdd("Узел №2: АВТО (дозирование)"); }
+  else if (c == "sel2_off")  { selMan2 = W_MAN_OFF; webLogAdd("Узел №2: ВЫКЛ вручную (закрыт)"); }
+  else if (c == "sel2_on")   { selMan2 = W_MAN_ON;  webLogAdd("Узел №2: ВКЛ вручную (открыт)"); }
+  // Вода №2 (НО): ВКЛ = питание → ЗАКРЫТ; ВЫКЛ = без питания → ОТКРЫТ; АВТО —
+  // только аварийная логика. Пролив/«Аварийный стоп» перекрывают воду при любом
+  // ручном режиме (приоритет аварии — см. waterValve2Manual() в loop()).
+  else if (c == "w2_auto")   { w2Mode = W_AUTO;    webLogAdd("Вода №2: АВТО (аварийная логика)"); }
+  else if (c == "w2_on")     { w2Mode = W_MAN_ON;  webLogAdd("Вода №2: ВКЛ (питание — ЗАКРЫТ)"); }
+  else if (c == "w2_off")    { w2Mode = W_MAN_OFF; webLogAdd("Вода №2: ВЫКЛ (без питания — ОТКРЫТ)"); }
   // --- SD-карта: копия настроек ---
   else if (c == "cfg_backup")  { if (sdOk) { sdSettingsBackup(); webLogAdd("Настройки сохранены на SD-карту"); }
                                  else webLogAdd("SD-карта не найдена!"); }
@@ -988,6 +1036,9 @@ void mqttTelemetry() {                  // компактный статус в 
     ",\"alarmMsg\":\"" + alarmMsg + "\"" +
     ",\"leak1\":" + String(leak1 ? "true" : "false") +
     ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
+    ",\"m1\":\"" + String(selMan1 == W_AUTO ? "auto" : selMan1 == W_MAN_ON ? "on" : "off") + "\"" +
+    ",\"m2\":\"" + String(selMan2 == W_AUTO ? "auto" : selMan2 == W_MAN_ON ? "on" : "off") + "\"" +
+    ",\"w2Mode\":\"" + String(w2Mode == W_AUTO ? "auto" : w2Mode == W_MAN_ON ? "on" : "off") + "\"" +
     ",\"w2Power\":" + String(w2Power ? "true" : "false") +
     ",\"ctl\":\"" + String(ctlCloud ? "cloud" : "local") + "\"" +
     ",\"dsSt\":[" + String(dsRoleSt[0]) + "," + String(dsRoleSt[1]) + "," +
@@ -1149,6 +1200,9 @@ void webSetup() {
       ",\"volBody\":" + String((unsigned long)selVolumeBodyMl) +
       // клапан воды (НО) и термостат
       ",\"wMode\":\"" + String(wMode == W_AUTO ? "auto" : wMode == W_MAN_ON ? "on" : "off") + "\"" +
+      ",\"m1\":\"" + String(selMan1 == W_AUTO ? "auto" : selMan1 == W_MAN_ON ? "on" : "off") + "\"" +
+      ",\"m2\":\"" + String(selMan2 == W_AUTO ? "auto" : selMan2 == W_MAN_ON ? "on" : "off") + "\"" +
+      ",\"w2Mode\":\"" + String(w2Mode == W_AUTO ? "auto" : w2Mode == W_MAN_ON ? "on" : "off") + "\"" +
       ",\"wPower\":" + String(wPower ? "true" : "false") +
       ",\"w2Power\":" + String(w2Power ? "true" : "false") +
       ",\"wTMax\":" + String(wTMax, 1) + ",\"wTMin\":" + String(wTMin, 1) +
@@ -1400,6 +1454,7 @@ void loop() {
                      // РМ-2м пауза, клапан воды №2 перекрывает воду; клапан воды №1 не трогается)
   waterProcess();    // клапан воды: термостат АВТО / ручные ВКЛ-закрыт / ВЫКЛ-открыт
   selectionDose();   // дозирование отбора: головы/пастеризация/тело + цели объёма
+  waterValve2Manual(); // T-017: ручной режим Воды №2 (аварийный latch имеет приоритет)
   if (!emgAlarm && running) {
     rect_process();
   }
