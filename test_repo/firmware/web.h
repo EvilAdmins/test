@@ -55,6 +55,7 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) input,
 body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;pointer-events:none}
 @media(max-width:640px){.grid{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}.card .v{font-size:1.15rem}}
 </style></head><body>
+<div id="connWarn" hidden style="position:fixed;top:0;left:0;right:0;z-index:999;background:#b3261e;color:#fff;padding:10px 14px;font-weight:600;text-align:center">⚠️ ОБРЫВ СВЯЗИ С АВТОМАТИКОЙ — данные не обновляются более 30 секунд</div>
 <h1>Автоматика — контроль <span id="wifiInd" style="font-size:.8rem;font-weight:400;opacity:.8"></span> <span id="clk" style="font-size:.85rem;font-weight:400;opacity:.7"></span> <span id="sdInd" style="font-size:.75rem;font-weight:400;opacity:.7"></span> <span id="alarmBadge" class="badge" style="display:none">АВАРИЯ</span></h1>
 <nav id="tabs">
  <button data-t="ov" class="act">Процесс</button>
@@ -273,6 +274,12 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
+// Локальный журнал морды: сообщения самой страницы (облако, связь и т.п.) показываются
+// в панели «Журнал» ПОВЕРХ серверного журнала куба (до этого logAdd использовался, но
+// не был определён — вызовы падали с ошибкой)
+const LOG=[];
+function logAdd(s){const t=new Date().toLocaleTimeString();LOG.unshift(t+"  "+s);if(LOG.length>50)LOG.pop();
+ const b=$("logBox");if(b)b.textContent=LOG.concat((typeof ST!=="undefined"&&ST&&ST.log)||[]).join("\n");}
 const f1=x=>isFinite(x)?x.toFixed(1):"—";
 let ST={},filled=false,filled2=false,dsInit=false,rtdInit=false;
 const dsOff=[0,0,0,0];   // порядок: ТСА, куб, вода вых.1, вода вых.2
@@ -584,11 +591,12 @@ function render(){
  if(!rtdInit&&ST.rtdOff){for(let i=0;i<2;i++)rtdOff[i]=ST.rtdOff[i]||0;drawRtd();rtdInit=true;}
  $("calFlowV").textContent=f1(ST.flow);$("calPv").textContent=f1(ST.press);
  $("calPwV").textContent=Math.round(ST.power||0);$("calEnV").textContent=(ST.energy||0).toFixed(2);
- // журнал
- $("logBox").textContent=(ST.log||[]).join("\n");
+ // журнал: локальные сообщения морды сверху, серверный журнал куба после них
+ $("logBox").textContent=LOG.concat(ST.log||[]).join("\n");
 }
 async function poll(){
  try{const r=await fetch("/api/status");ST=await r.json();render();
+  lastOk=Date.now();connArmed=true; // данные пришли — связь есть
   // куб — источник истины по режиму управления: если селектор разошёлся с кубом
   // (например, авария по связи вернула куб в «Локально»), селектор подтягивается
   if(ST.ctl&&ST.ctl!==document.body.dataset.src&&Date.now()-lastCtlSend>3000){
@@ -596,5 +604,24 @@ async function poll(){
    logAdd("Куб сообщил источник управления: "+(ST.ctl==="cloud"?"Облако":"Локально"));}
  }catch(e){}
 }
+// Слежение за связью с кубом (решение заказчика): если данные с куба не приходят
+// дольше 30 секунд — красная плашка поверх страницы и звуковой сигнал; при
+// восстановлении связи плашка гаснет и звук прекращается. Контроль включается
+// только после первого успешного опроса — на пустой странице ложных тревог нет.
+let lastOk=0,connArmed=false,connLost=false,connBeep=null,connActx=null;
+document.addEventListener("pointerdown",()=>{try{connActx=connActx||new (window.AudioContext||window.webkitAudioContext)();}catch(e){}},{once:true});
+function connBeepOnce(){ // короткий гудок; звук открывается после первого касания страницы (политика браузеров)
+ if(!connActx)return;try{const o=connActx.createOscillator(),g=connActx.createGain();
+  o.type="sine";o.frequency.value=880;g.gain.value=.15;o.connect(g);g.connect(connActx.destination);
+  o.start();o.stop(connActx.currentTime+.4);}catch(e){}}
+function connClear(){connLost=false;const w=$("connWarn");if(w)w.hidden=true;
+ if(connBeep){clearInterval(connBeep);connBeep=null;}}
+setInterval(()=>{ // проверка каждую секунду
+ if(!connArmed){connClear();return;} // опрос ещё ни разу не прошёл — контроль не вооружён
+ const lost=Date.now()-lastOk>30000; // 30 секунд без данных
+ if(lost&&!connLost){connLost=true;const w=$("connWarn");if(w)w.hidden=false;
+  logAdd("ОБРЫВ СВЯЗИ С АВТОМАТИКОЙ — данные не обновляются более 30 с");
+  connBeepOnce();connBeep=setInterval(connBeepOnce,3000);} // гудок раз в 3 секунды, пока тишина
+ if(!lost&&connLost)connClear();},1000);
 poll();setInterval(poll,2000);
 </script></body></html>)HTML";
