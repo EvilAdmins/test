@@ -1203,6 +1203,20 @@ void webSetup() {
     getF("hMax", headsValveMax,  100, SEL_RATE_MAX);
     getF("bMax", bodyValveMax,   100, SEL_RATE_MAX);
     if (r->hasParam("past")) pastOn = r->getParam("past")->value() == "1";
+    // П-5 (решение заказчика, Сессия 58): если введённая скорость выше калибровки
+    // клапана («Поток клапана 100%») — предупреждение в журнал куба. Значение НЕ
+    // блокируем: оператор предупреждён и проверяет всё перед запуском. Проверяем
+    // только параметры, пришедшие в ЭТОМ запросе, чтобы не спамить журнал.
+    auto rateWarn = [&](const char* p, const char* what, float vmax) {
+      if (r->hasParam(p) && vmax > 0) {
+        float x = r->getParam(p)->value().toFloat();
+        if (x > vmax) webLogAdd(String(what) + " (" + String(x, 0) + " мл/ч) выше пропускной способности клапана (" +
+                                String(vmax, 0) + " мл/ч) — проверь всё перед запуском");
+      }
+    };
+    rateWarn("heads", "Скорость голов", headsValveMax);           // узел №1 (головы/пастеризация)
+    rateWarn("hpRate", "Скорость голов в пастеризации", headsValveMax);
+    rateWarn("body",  "Скорость тела", bodyValveMax);             // узел №2
     settingsSave();
     r->send(200, "text/plain", "ok");
   });

@@ -123,6 +123,7 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
    <label>Объём тела, мл <input id="dVB" type="number" min="0" style="width:80px"></label>
    <button class="cmd" id="dSave">Сохранить</button>
   </div>
+  <div id="dWarn" style="display:none;margin-top:6px;font-size:.85rem;color:var(--warn)"></div>
   <p class="note">Доля открытия = скорость ÷ поток при 100% («Счетчик расхода воды» и «Счетчик отбора» на вкладке «Калибровка»). При достижении целевого объёма голов — автопереход к телу; тела — завершение процесса с итогом в журнале.</p>
  </div>
  <div class="panel"><h2>Старт-стоп (отбор тела)</h2>
@@ -405,8 +406,20 @@ document.querySelectorAll("#pasSeg button").forEach(b=>b.onclick=()=>{
 
 // --- сохранение настроек ---
 function saveSet(params){fetch("/api/set",{method:"POST",body:new URLSearchParams(params)});}
-$("dSave").onclick=()=>saveSet({period:$("dPer").value,heads:$("dH").value,hTarget:$("dVH").value,
- hpRate:$("dHP").value,body:$("dB").value,bTarget:$("dVB").value});
+// П-5 (решение заказчика, Сессия 58): если введённая скорость выше калибровки
+// клапана («Поток клапана 100%» на вкладке «Калибровка») — показываем предупреждение
+// под кнопкой. Значение сохраняем: оператор предупреждён и проверяет всё перед запуском.
+$("dSave").onclick=()=>{
+ saveSet({period:$("dPer").value,heads:$("dH").value,hTarget:$("dVH").value,
+  hpRate:$("dHP").value,body:$("dB").value,bTarget:$("dVB").value});
+ const hMax=ST.hMax||0,bMax=ST.bMax||0,w=[];
+ if(hMax>0&&+$("dH").value>hMax) w.push("скорость голов ("+$("dH").value+" мл/ч) выше пропускной способности узла №1 ("+hMax+" мл/ч)");
+ if(hMax>0&&+$("dHP").value>hMax) w.push("скорость голов в пастеризации ("+$("dHP").value+" мл/ч) выше пропускной способности узла №1 ("+hMax+" мл/ч)");
+ if(bMax>0&&+$("dB").value>bMax) w.push("скорость тела ("+$("dB").value+" мл/ч) выше пропускной способности узла №2 ("+bMax+" мл/ч)");
+ const el=$("dWarn");
+ if(el){el.textContent=w.length?"⚠️ "+w.join("; ")+" — проверь всё перед запуском":"";
+        el.style.display=w.length?"block":"none";}
+};
 $("wTCtlSave").onclick=()=>saveSet({wTMax:$("wTMax").value,wTMin:$("wTMin").value});
 $("dMaxSave").onclick=()=>saveSet({wMax:$("dMax").value,ppl:$("calFlow").value});
 $("dTOSave").onclick=()=>saveSet({hMax:$("dHMax").value,bMax:$("dBMax").value});
