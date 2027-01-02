@@ -133,15 +133,14 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
  <div class="panel"><h2>Калькулятор отбора</h2>
   <div class="row">
    <label>Объём сырца, л <input id="cRaw" type="number" min="0.01" step="0.1" style="width:75px" placeholder="напр. 12.5"></label>
-   <label>Крепость сырца, % <input id="cAbv" type="number" min="1" max="100" style="width:60px" placeholder="напр. 35"></label>
+   <label>Крепость сырца, % <input id="cAbv" type="number" min="1" max="100" step="0.1" style="width:60px" placeholder="напр. 35"></label>
    <label>Головы, % от АС <input id="cPH" type="number" min="0" max="40" value="10" style="width:55px"></label>
-   <label>Хвосты, % от АС <input id="cPT" type="number" min="0" max="40" value="5" style="width:55px"></label>
-   <label>Выход, % <input id="cOut" type="number" min="50" max="100" value="94" style="width:55px"></label>
+   <label>Хвосты, % от АС <input id="cPT" type="number" min="0" max="40" value="15" style="width:55px"></label>
+   <label>Выход, % <input id="cOut" type="number" min="50" max="100" step="0.1" value="94" style="width:55px"></label>
    <button class="cmd" id="cCalc">Рассчитать</button>
    <button class="cmd" id="cApply">Утвердить настройки</button>
   </div>
   <div id="cRes" style="display:none;margin-top:6px;font-size:.9rem"></div>
-  <p class="note">Формула «Самовара»: АС = объём сырца × крепость сырца; объёмы фракций — в мл отбора при крепости выхода (хвосты — справочно, при вдвое меньшей крепости). «Утвердить настройки» подставляет рассчитанные объёмы голов и тела в «Настройки дозирования» и сохраняет их в кубе (NVS); при необходимости скорректируйте значения в полях выше и сохраните их ещё раз.</p>
  </div>
  <div class="panel"><h2>Вода</h2>
   <div class="row">
@@ -460,7 +459,7 @@ $("cCalc").onclick=()=>{
  const tails=Math.round(tas*(pt/100)/(out/100)*2*1000);      // хвосты, мл (справочно: крепость вдвое ниже)
  const rest=Math.max(0,(v-calcHeads/1000-calcBody/1000-tails/1000)*0.9).toFixed(2); // кубовый остаток, л (коэф. «Самовара»)
  el.style.display="block";
- el.innerHTML="АС: <b>"+tas.toFixed(2)+" л</b> | Головы: <b>"+calcHeads+" мл</b> | Тело: <b>"+calcBody+" мл</b> | Хвосты (справочно): <b>"+tails+" мл</b> | Кубовый остаток (справочно): <b>"+rest+" л</b>";
+ el.innerHTML="АС: <b>"+tas.toFixed(2)+" л</b> | Головы: <b>"+calcHeads+" мл</b> | Тело: <b>"+calcBody+" мл</b> | Хвосты: <b>"+tails+" мл</b> | Кубовый остаток: <b>"+rest+" л</b>";
 };
 $("cApply").onclick=()=>{
  if(!calcHeads&&!calcBody){logAdd("Калькулятор отбора: сначала нажмите «Рассчитать»");return;}
