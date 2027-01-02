@@ -136,7 +136,7 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
    <label>Крепость сырца, % <input id="cAbv" type="number" min="1" max="100" step="0.1" style="width:60px" placeholder="напр. 35"></label>
    <label>Головы, % от АС <input id="cPH" type="number" min="0" max="40" value="10" style="width:55px"></label>
    <label>Хвосты, % от АС <input id="cPT" type="number" min="0" max="40" value="15" style="width:55px"></label>
-   <label>Выход, % <input id="cOut" type="number" min="50" max="100" step="0.1" value="94" style="width:55px"></label>
+   <label>Выход, % <input id="cOut" type="number" min="50" max="100" step="0.1" value="96.6" style="width:75px"></label>
    <button class="cmd" id="cCalc">Рассчитать</button>
    <button class="cmd" id="cApply">Утвердить настройки</button>
   </div>
