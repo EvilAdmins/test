@@ -35,11 +35,13 @@ button.cmd.go{background:var(--ok);color:#111}
 button.cmd.stop{background:var(--warn);color:#111}
 .seg{display:inline-flex;border:1px solid #2a3340;border-radius:8px;overflow:hidden}
 .seg button{background:transparent;color:var(--fg);border:0;padding:7px 14px;cursor:pointer;font-size:.85rem}
-.seg button[aria-checked=true]{color:#111;font-weight:700}
-.seg button[data-w=auto][aria-checked=true]{background:var(--acc)}
-.seg button[data-w=on][aria-checked=true]{background:var(--warn)}
-.seg button[data-w=off][aria-checked=true]{background:var(--ok)}
-.seg button[data-p="1"][aria-checked=true]{background:var(--ok)}
+.seg button[aria-checked=true]{font-weight:700}
+/* единый образец подсветки всех seg-переключателей (T-017 визуал), как в облачной морде:
+   АВТО — синий, ВКЛ — зелёный, ВЫКЛ — красный (для НО-клапанов положение = питание) */
+.seg button[data-w=auto][aria-checked=true],.seg button[data-m=auto][aria-checked=true]{background:var(--acc);color:#04202e}
+.seg button[data-w=on][aria-checked=true],.seg button[data-m=on][aria-checked=true]{background:var(--ok);color:#06220a}
+.seg button[data-w=off][aria-checked=true],.seg button[data-m=off][aria-checked=true]{background:var(--warn);color:#fff}
+.seg button[data-p="1"][aria-checked=true]{background:var(--ok);color:#06220a}
 table{width:100%;border-collapse:collapse;font-size:.9rem}
 th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #2a3340}
 .badge{padding:3px 10px;border-radius:12px;font-size:.8rem;font-weight:700;background:var(--warn);color:#111}
