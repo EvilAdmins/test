@@ -130,6 +130,19 @@ body[data-src="cloud"] #t-net .panel:not(:first-of-type) select{opacity:.4;point
  <div class="panel"><h2>Старт-стоп (отбор тела)</h2>
   <div class="note">Старт-стоп тела выполняется автоматикой Ректификации: контроль дрейфа Т царги (band 0.3 °C ставит паузу отбора). Параметры задаются в config.h.</div>
  </div>
+ <div class="panel"><h2>Калькулятор отбора</h2>
+  <div class="row">
+   <label>Объём сырца, л <input id="cRaw" type="number" min="0.01" step="0.1" style="width:75px" placeholder="напр. 12.5"></label>
+   <label>Крепость сырца, % <input id="cAbv" type="number" min="1" max="100" style="width:60px" placeholder="напр. 35"></label>
+   <label>Головы, % от АС <input id="cPH" type="number" min="0" max="40" value="10" style="width:55px"></label>
+   <label>Хвосты, % от АС <input id="cPT" type="number" min="0" max="40" value="5" style="width:55px"></label>
+   <label>Выход, % <input id="cOut" type="number" min="50" max="100" value="94" style="width:55px"></label>
+   <button class="cmd" id="cCalc">Рассчитать</button>
+   <button class="cmd" id="cApply">Утвердить настройки</button>
+  </div>
+  <div id="cRes" style="display:none;margin-top:6px;font-size:.9rem"></div>
+  <p class="note">Формула «Самовара»: АС = объём сырца × крепость сырца; объёмы фракций — в мл отбора при крепости выхода (хвосты — справочно, при вдвое меньшей крепости). «Утвердить настройки» подставляет рассчитанные объёмы голов и тела в «Настройки дозирования» и сохраняет их в кубе (NVS); при необходимости скорректируйте значения в полях выше и сохраните их ещё раз.</p>
+ </div>
  <div class="panel"><h2>Вода</h2>
   <div class="row">
    <span>Клапан воды (НО):</span>
@@ -426,6 +439,34 @@ $("dSave").onclick=()=>{
  const el=$("dWarn");
  if(el){el.textContent=w.length?"⚠️ "+w.join("; ")+" — проверь всё перед запуском":"";
         el.style.display=w.length?"block":"none";}
+};
+// ---------- Калькулятор отбора (по образцу «Самовара») ----------
+// Ввод: объём сырца, крепость сырца, доли голов/хвостов от абсолютного спирта (АС),
+// крепость выхода. «Рассчитать» — объёмы фракций в мл отбора (как их считает счётчик).
+// «Утвердить настройки» — подставить объёмы голов и тела в «Настройки дозирования»
+// и сохранить их в кубе (/api/set, NVS); оператор может скорректировать значения
+// в полях дозирования вручную.
+let calcHeads=0,calcBody=0; // рассчитанные объёмы, мл (0 — ещё не считали)
+$("cCalc").onclick=()=>{
+ const v=+$("cRaw").value,abv=+$("cAbv").value,ph=+$("cPH").value,pt=+$("cPT").value,out=+$("cOut").value;
+ const el=$("cRes");
+ if(!(v>0)||!(abv>0&&abv<=100)||!(out>=50&&out<=100)||!(ph>=0)||!(pt>=0)||ph+pt>=100){
+  el.style.display="block";
+  el.textContent="Проверьте ввод: объём сырца и крепость — больше 0, выход — 50…100%, сумма долей голов и хвостов — меньше 100%.";
+  return;}
+ const tas=v*abv/100;                                  // абсолютный спирт, л
+ calcHeads=Math.round(tas*(ph/100)/(out/100)*1000);    // головы, мл отбора
+ calcBody=Math.round(tas*(1-ph/100-pt/100)/(out/100)*1000); // тело, мл отбора
+ const tails=Math.round(tas*(pt/100)/(out/100)*2*1000);      // хвосты, мл (справочно: крепость вдвое ниже)
+ const rest=Math.max(0,(v-calcHeads/1000-calcBody/1000-tails/1000)*0.9).toFixed(2); // кубовый остаток, л (коэф. «Самовара»)
+ el.style.display="block";
+ el.innerHTML="АС: <b>"+tas.toFixed(2)+" л</b> | Головы: <b>"+calcHeads+" мл</b> | Тело: <b>"+calcBody+" мл</b> | Хвосты (справочно): <b>"+tails+" мл</b> | Кубовый остаток (справочно): <b>"+rest+" л</b>";
+};
+$("cApply").onclick=()=>{
+ if(!calcHeads&&!calcBody){logAdd("Калькулятор отбора: сначала нажмите «Рассчитать»");return;}
+ $("dVH").value=calcHeads;$("dVB").value=calcBody;
+ $("dSave").onclick(); // обычное сохранение дозирования: /api/set + предупреждения
+ logAdd("Калькулятор отбора: настройки утверждены — объём голов "+calcHeads+" мл, объём тела "+calcBody+" мл (скорректировать можно в «Настройках дозирования»)");
 };
 $("wTCtlSave").onclick=()=>saveSet({wTMax:$("wTMax").value,wTMin:$("wTMin").value});
 $("dMaxSave").onclick=()=>saveSet({wMax:$("dMax").value,ppl:$("calFlow").value});
